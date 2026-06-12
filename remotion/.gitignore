@@ -1,0 +1,6 @@
+node_modules/
+out/
+.env
+src/assets/screenshots/
+src/assets/logo-red.png
+src/assets/logo-white.png

@@ -1,0 +1,34 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+import { readFile } from "node:fs/promises"
+
+const read = (path) => readFile(new URL(`../../${path}`, import.meta.url), "utf8")
+
+test("recharge command is persisted before contacting Netwallet", async () => {
+  const source = await read("supabase/functions/initiate-recharge/index.ts")
+  assert.ok(source.indexOf("provider_request_status: 'created'") < source.indexOf("request-payment"))
+})
+
+test("webhook uses the atomic credit RPC and requires authentication", async () => {
+  const source = await read("supabase/functions/recharge-webhook/index.ts")
+  assert.match(source, /confirm_recharge_atomic/)
+  assert.match(source, /!callbackToken/)
+})
+
+test("purchase uses one atomic RPC", async () => {
+  const source = await read("supabase/functions/purchase-bundle/index.ts")
+  assert.match(source, /purchase_bundle_atomic/)
+  assert.doesNotMatch(source, /from\('profiles'\)\.update/)
+})
+
+test("PWA no longer starts an arbitrary cached bundle after a timer", async () => {
+  const page = await read("app/page.tsx")
+  assert.doesNotMatch(page, /setTimeout\(.*startSession/s)
+  assert.doesNotMatch(page, /bundles\[0\]/)
+})
+
+test("activation propagates GPS and a stable operation ID", async () => {
+  const source = await read("lib/supabase/edge-functions.ts")
+  assert.match(source, /user_lat: location\.latitude/)
+  assert.match(source, /activation_id/)
+})

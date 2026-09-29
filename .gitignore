@@ -45,4 +45,8 @@ konnectik-flutter/
 
 .superpowers/
 .playwright-mcp/
+
+# Supabase CLI local link/cache metadata; never version project tokens or refs.
+/supabase/.temp/
+/supabase/.branches/
 .claude/

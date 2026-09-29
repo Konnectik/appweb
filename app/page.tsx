@@ -133,7 +133,7 @@ export default function KonnectikApp() {
             }}
             onConfirm={() => {
               if (state.selectedPlan && state.selectedAP) {
-                state.purchaseBundle(state.selectedPlan, state.selectedAP.id)
+                state.purchaseBundle(state.selectedPlan, state.selectedAP)
               }
             }}
           />
@@ -379,16 +379,7 @@ export default function KonnectikApp() {
           }}
           onConfirm={() => {
             if (state.selectedPlan && state.selectedAP) {
-              state.purchaseBundle(state.selectedPlan, state.selectedAP.id)
-              // Auto-start session after purchase
-              setTimeout(() => {
-                if (state.selectedAP) {
-                  const newBundle = state.bundles[0]
-                  if (newBundle) {
-                    state.startSession(newBundle.id, state.selectedAP)
-                  }
-                }
-              }, 100)
+              state.purchaseBundle(state.selectedPlan, state.selectedAP)
             }
           }}
         />

@@ -1,0 +1,112 @@
+--- a/index.js
++++ b/index.js
+@@ -6,6 +6,8 @@
+ import { promisify } from "util";
+ import { createClient } from "@supabase/supabase-js";
+ import WebSocket from "ws";
++import { readFile, writeFile, rename } from "node:fs/promises";
++import { createNetworkOperations } from "./operation-core.mjs";
+
+ const supabase = createClient(
+   process.env.SUPABASE_URL,
+@@ -25,6 +27,25 @@
+ const RELAY_API_KEY = process.env.RELAY_API_KEY;
+ const DEFAULT_USER = process.env.ROUTER_DEFAULT_USER || "admin";
+ const DEFAULT_PASS = process.env.ROUTER_DEFAULT_PASSWORD || "";
++const OPERATION_STORE_PATH = process.env.OPERATION_STORE_PATH || "/var/lib/konnectik-relay/operations.json";
++let storeQueue = Promise.resolve();
++const operationStore = {
++  async get(id) {
++    try { return JSON.parse(await readFile(OPERATION_STORE_PATH, "utf8"))[id] || null; }
++    catch (error) { if (error.code === "ENOENT") return null; throw error; }
++  },
++  async put(id, value) {
++    storeQueue = storeQueue.then(async () => {
++      let all = {};
++      try { all = JSON.parse(await readFile(OPERATION_STORE_PATH, "utf8")); }
++      catch (error) { if (error.code !== "ENOENT") throw error; }
++      all[id] = value;
++      await writeFile(`${OPERATION_STORE_PATH}.tmp`, JSON.stringify(all), { mode: 0o600 });
++      await rename(`${OPERATION_STORE_PATH}.tmp`, OPERATION_STORE_PATH);
++    });
++    return storeQueue;
++  }
++};
+
+ // --- Auth middleware -------------------------------------------------
+ function requireApiKey(req, res, next) {
+@@ -58,6 +79,8 @@
+   return json;
+ }
+
++const networkOperations = createNetworkOperations({ routerCall: mikrotikCall, store: operationStore });
++
+ // --- Endpoints -------------------------------------------------------
+
+ // Health check (no auth)
+@@ -66,26 +89,10 @@
+ });
+
+ // Ajouter un user hotspot temporaire
+-// Body: { router_ip, username, time_limit, mac_address? }
++// Body: { operation_id, router_ip, username, time_limit, mac_address? }
+ app.post("/hotspot/add-user", requireApiKey, async (req, res) => {
+-  const { router_ip, username, time_limit, mac_address } = req.body;
+-  if (!router_ip || !username || !time_limit) {
+-    return res.status(400).json({ error: "router_ip, username, time_limit required" });
+-  }
+-
+   try {
+-    // Crée l'utilisateur sur le routeur. Mot de passe = nom d'utilisateur (les
+-    // credentials sont passés directement par le relay, l'utilisateur final ne
+-    // les voit pas — sauf via portail captif où on les expose).
+-    await mikrotikCall(router_ip, "PUT", "/ip/hotspot/user", {
+-      name: username,
+-      password: username,
+-      "limit-uptime": time_limit,
+-      "mac-address": mac_address || undefined,
+-      profile: "default",
+-    });
+-
+-    res.json({ ok: true, username });
++    res.json(await networkOperations.addUser(req.body));
+   } catch (err) {
+     console.error(`[add-user] ${err.message}`);
+     res.status(502).json({ error: err.message });
+@@ -93,34 +100,10 @@
+ });
+
+ // Supprimer un user hotspot (déconnecte automatiquement)
+-// Body: { router_ip, username }
++// Body: { operation_id, router_ip, username }
+ app.post("/hotspot/remove-user", requireApiKey, async (req, res) => {
+-  const { router_ip, username } = req.body;
+-  if (!router_ip || !username) {
+-    return res.status(400).json({ error: "router_ip, username required" });
+-  }
+-
+   try {
+-    // Trouver l'ID Mikrotik via query
+-    const users = await mikrotikCall(router_ip, "GET", `/ip/hotspot/user?name=${username}`);
+-    const u = Array.isArray(users) ? users[0] : null;
+-    if (!u) {
+-      return res.json({ ok: true, message: "user not found (already removed)" });
+-    }
+-
+-    // Déconnecter d'abord les sessions actives
+-    try {
+-      const active = await mikrotikCall(router_ip, "GET", `/ip/hotspot/active?user=${username}`);
+-      for (const session of (active || [])) {
+-        await mikrotikCall(router_ip, "POST", `/ip/hotspot/active/remove`, { ".id": session[".id"] });
+-      }
+-    } catch (e) {
+-      console.warn(`[remove-user] disconnect active failed (non-fatal): ${e.message}`);
+-    }
+-
+-    // Puis supprimer l'utilisateur
+-    await mikrotikCall(router_ip, "DELETE", `/ip/hotspot/user/${u[".id"]}`);
+-    res.json({ ok: true, username });
++    res.json(await networkOperations.removeUser(req.body));
+   } catch (err) {
+     console.error(`[remove-user] ${err.message}`);
+     res.status(502).json({ error: err.message });

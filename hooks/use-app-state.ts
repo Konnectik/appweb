@@ -19,6 +19,7 @@ import {
   endSegmentFn,
   initiateRechargeFn,
 } from "@/lib/supabase/edge-functions"
+import type { ActivationLocation } from "@/lib/supabase/edge-functions"
 import type {
   AccessPoint as DbAP,
   Bundle as DbBundle,
@@ -382,38 +383,85 @@ export function useAppState() {
   }, [pendingRecharge, rechargeWallet])
 
   const purchaseInFlightRef = useRef(false)
-  const purchaseBundle = useCallback(async (plan: UiPlan, _apId: string) => {
+  const purchaseCommandRef = useRef<{ intent: string; key: string } | null>(null)
+  const activationCommandRef = useRef<{ intent: string; key: string } | null>(null)
+
+  const requestActivationLocation = useCallback((): Promise<ActivationLocation> => {
+    return new Promise((resolve, reject) => {
+      if (typeof navigator === "undefined" || !navigator.geolocation) {
+        reject(new Error("La géolocalisation n’est pas disponible sur cet appareil."))
+        return
+      }
+      if (!window.isSecureContext) {
+        reject(new Error("La géolocalisation nécessite une connexion HTTPS."))
+        return
+      }
+      navigator.geolocation.getCurrentPosition(
+        (position) => resolve({
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+          accuracy_m: position.coords.accuracy,
+        }),
+        (error) => {
+          const message = error.code === error.PERMISSION_DENIED
+            ? "Autorisez la localisation pour activer le forfait sur cette K-Zone. Le forfait acheté reste disponible."
+            : error.code === error.TIMEOUT
+            ? "La localisation a expiré. Le forfait acheté reste disponible pour une nouvelle tentative."
+            : "Position indisponible. Le forfait acheté reste disponible pour une nouvelle tentative."
+          reject(new Error(message))
+        },
+        { enableHighAccuracy: true, timeout: 12_000, maximumAge: 30_000 }
+      )
+    })
+  }, [])
+
+  const startSession = useCallback(async (bundleId: string, ap: UiAP) => {
+    setActionError(null)
+    try {
+      const location = await requestActivationLocation()
+      const intent = `${bundleId}:${ap.id}`
+      if (!activationCommandRef.current || activationCommandRef.current.intent !== intent) {
+        activationCommandRef.current = { intent, key: crypto.randomUUID() }
+      }
+      await startSegmentFn(bundleId, ap.id, location, undefined, activationCommandRef.current.key)
+      activationCommandRef.current = null
+      toast.success("Autorisation réseau appliquée", {
+        description: "La connexion Internet sera confirmée par le portail réseau.",
+      })
+      setSelectedAP(null)
+      return true
+    } catch (e) {
+      failAction("Impossible d’activer la session", e)
+      return false
+    }
+  }, [failAction, requestActivationLocation])
+
+  const purchaseBundle = useCallback(async (plan: UiPlan, ap: UiAP) => {
     if (!user) return
     if (purchaseInFlightRef.current) return
     purchaseInFlightRef.current = true
     setActionError(null)
     try {
-      // Stable idempotency key per click intent: bucketed to 10s window so
-      // accidental double-taps collide on the backend and only one debit happens.
-      const bucket = Math.floor(Date.now() / 10000)
-      await purchaseBundleFn(plan.id, `${user.id}-${plan.id}-${bucket}`)
+      const intent = `${user.id}:${plan.id}:${ap.id}`
+      if (!purchaseCommandRef.current || purchaseCommandRef.current.intent !== intent) {
+        purchaseCommandRef.current = { intent, key: crypto.randomUUID() }
+      }
+      const result = await purchaseBundleFn(plan.id, purchaseCommandRef.current.key)
       await auth.refreshProfile()
       toast.success("Bundle acheté", { description: plan.name })
-      setSelectedAP(null)
       setShowBundlePurchaseConfirm(false)
       setSelectedPlan(null)
+      purchaseCommandRef.current = null
+      // Activation is a separate, explicit step. A GPS refusal keeps the paid
+      // entitlement intact and available from the Sessions/Map screens.
+      await startSession(result.bundle_id, ap)
+      return result.bundle_id
     } catch (e) {
       failAction("Échec de l'achat", e)
     } finally {
       purchaseInFlightRef.current = false
     }
-  }, [user, auth, failAction])
-
-  const startSession = useCallback(async (bundleId: string, ap: UiAP) => {
-    setActionError(null)
-    try {
-      await startSegmentFn(bundleId, ap.id)
-      toast.success("Session démarrée", { description: ap.name })
-      setSelectedAP(null)
-    } catch (e) {
-      failAction("Impossible de démarrer la session", e)
-    }
-  }, [failAction])
+  }, [user, auth, failAction, startSession])
 
   const endSession = useCallback(async (segmentId: string) => {
     setActionError(null)

@@ -2,7 +2,7 @@
 
 import { supabase } from "./client"
 
-async function invoke<T>(name: string, body: unknown): Promise<T> {
+async function invoke<T>(name: string, body: Record<string, unknown>): Promise<T> {
   const { data, error } = await supabase.functions.invoke<T>(name, { body })
   if (error) {
     const message = (error as { message?: string }).message || `Edge function ${name} failed`
@@ -33,8 +33,27 @@ export interface StartSegmentResponse {
   mikrotik_user_name?: string
   message?: string
 }
-export function startSegmentFn(bundle_id: string, ap_id?: string, mac_address?: string) {
-  return invoke<StartSegmentResponse>("start-segment", { bundle_id, ap_id, mac_address })
+export interface ActivationLocation {
+  latitude: number
+  longitude: number
+  accuracy_m: number
+}
+export function startSegmentFn(
+  bundle_id: string,
+  ap_id: string,
+  location: ActivationLocation,
+  mac_address?: string,
+  activation_id: string = crypto.randomUUID()
+) {
+  return invoke<StartSegmentResponse>("start-segment", {
+    bundle_id,
+    ap_id,
+    mac_address,
+    user_lat: location.latitude,
+    user_lng: location.longitude,
+    gps_accuracy_m: location.accuracy_m,
+    activation_id,
+  })
 }
 
 // --- end-segment --------------------------------------------------------------

@@ -1,0 +1,111 @@
+# Progressive reliability rollout
+
+## Invariants
+
+| Domain | Invariant |
+|---|---|
+| Recharge | One authentic provider confirmation credits one wallet exactly once. |
+| Purchase | One stable command debits once and creates exactly one entitlement. |
+| Activation | The returned entitlement is activated on a genuinely available AP. |
+| Network failure | An ambiguous result remains retryable with the same operation ID. |
+| Stop/expiry | Database closure and confirmed network revocation are separately tracked. |
+
+## Deployable lots
+
+1. **Recharge security/accounting.** Apply migration `000100`, then deploy
+   `initiate-recharge`, then `recharge-webhook`. Mandatory callback-token rollout
+   is blocked until Netwallet confirms the header. Compatibility risk: old webhook
+   code cannot use the new RPC; deploy migration first.
+2. **Atomic purchase.** With migration `000100` present, deploy `purchase-bundle`,
+   after the PWA has begun sending a stable command ID. Do not deploy the strict
+   function first: an old client omitting `idempotency_key` would lose purchases.
+3. **PWA compatibility phase.** Deploy the new PWA while the old functions are
+   still present. Extra `activation_id`/GPS fields are ignored by the old function;
+   the purchase key is already optional there. Confirm telemetry shows adoption.
+4. **Activation contract.** Apply migration `000200`, install the relay module and
+   operation-ID patch, then deploy `start-segment`. Old clients without GPS and
+   `activation_id` are incompatible, hence the preceding PWA phase is mandatory.
+5. **Network verification.** Promote the versioned relay only after RouterOS
+   read-back tests. `configuration_applied` must not be shown as Internet access.
+6. **Stop/expiry/reconciliation.** Deploy the reconciliation worker only after the
+   relay accepts idempotent revocations. DB may be ended while network state remains
+   `revocation_pending`/`revocation_error`.
+   Configure a scheduler only after creating `RECONCILE_NETWORK_KEY`; no scheduler
+   migration is included because the scheduling mechanism is not yet chosen.
+7. **AP truth.** Validate real heartbeat/catalogue behavior, then explicitly promote
+   the gated demo-trigger removal from `migration-proposals/`.
+
+## Production inventory and rollback units (preflight 2026-09-29)
+
+| Component | Production before rollout | Prepared target | Dependency / rollback |
+|---|---|---|---|
+| Database | migration `20260929213430` | `20260930000100`, then gated `20260930000200` | Additive objects remain; roll callers back first |
+| `initiate-recharge` | Edge v22 | repository version using provider-response RPC | Requires `000100`; restore v22 bundle |
+| `recharge-webhook` | Edge v18 | authenticated atomic callback | Blocked on official callback contract; restore v18 bundle |
+| `purchase-bundle` | Edge v17 | atomic purchase RPC | Requires `000100` and adopted PWA key; restore v17 bundle |
+| `start-segment` | Edge v14 | atomic activation/retry contract | Requires `000200` and new relay; restore v14 bundle |
+| `end-segment` | Edge v12 | persisted revocation state | Requires `000200`; restore v12 bundle |
+| `reconcile-network` | absent | authenticated scheduled worker | Requires `000200`, new relay, scheduler and runbook; undeploy caller only |
+| PWA | Netlify deployment not yet identifiable from local CLI | stable purchase/activation IDs and GPS | Netlify previous deploy restore; deployment blocked until account/site access |
+| VPS relay | SHA-256 `c7f3828c…b774`, systemd service active | versioned patch plus `operation-core.mjs` | File backup + systemd restart to prior file; gated on test MikroTik |
+
+The preflight backup is stored outside the repository and verified by SHA-256. It
+contains production data and must never be committed. Database rollback never
+deletes or rewrites financial records: restore callers and reconcile forward.
+
+## Business decision
+
+If activation reaches a terminal error, product must choose and persist one policy:
+keep the paid entitlement reusable, automatically refund it, or route it to manual
+support. The current proposal keeps the entitlement reusable and does not consume
+minutes for an `error` segment.
+
+## Rollback and verification
+
+- After each migration, verify constraints/RPC grants before deploying callers.
+- After recharge deployment, send only signed fixture callbacks and verify duplicate
+  delivery leaves one credit. Do not test with a real payment.
+- After purchase deployment, concurrently replay one command and verify one debit and
+  one entitlement.
+- After activation deployment, use a RouterOS double first; verify response-loss replay.
+- Roll back callers before database objects. Additive columns/RPCs may remain safely;
+  do not drop them while any deployed caller uses them.
+- Never roll back by deleting financial or activation records. Mark and reconcile them.
+
+## Compatibility matrix (verified from current call contracts)
+
+| Client / function / relay | Result | Gate |
+|---|---|---|
+| Old PWA / new purchase function | Blocked if no `idempotency_key` | PWA first or temporary server fallback |
+| New PWA / old purchase and activation functions | Compatible; extra fields ignored | Preferred compatibility phase |
+| Old PWA / new activation function | Blocked: GPS and `activation_id` required | Do not promote until PWA adoption is measured |
+| New activation function / old relay | Calls complete, but no durable replay/read-back contract | Allowed only as a brief rollback window, not a reliability release |
+| Reconciler / old relay | Revocation response is not authoritative for the worker | Relay must precede reconciler |
+| New functions / new relay | Contract-compatible | Still requires real RouterOS staging proof |
+
+## Measurable promotion gates
+
+- **Lot recharge:** clean migration on the cloud-schema copy; duplicate callback and
+  concurrent-credit tests pass; timeout remains `unknown`; callback-before-response
+  remains confirmed. **Blocked externally** until Netwallet's official callback
+  authentication and field contract is established.
+- **Lot purchase:** concurrent insufficient-balance test yields one debit/right;
+  same-key replay yields the same right; injected mid-transaction failure leaves no
+  debit/right and unchanged balance.
+- **Lot PWA compatibility:** production-version telemetry demonstrates that clients
+  send stable purchase and activation IDs plus GPS before the strict function ships.
+- **Lot activation/relay:** exact audited relay patch dry-run succeeds; fake RouterOS
+  concurrency/response-loss/read-back/stop tests pass; then repeat against a
+  non-production RouterOS. A relay HTTP 200 proves configuration read-back only,
+  never Internet access.
+- **Lot reconciliation:** two workers claim each segment at most once; interrupted
+  claims are reclaimable after the five-minute lease; eighth failure creates one
+  durable alert. Operations must manually verify/revoke RouterOS and then resolve it.
+- **Lot AP truth:** heartbeat and catalogue behavior are observed on deployed
+  components before the separate demo-trigger proposal is considered.
+
+## Evidence limits
+
+The local tests establish database atomicity and simulated RouterOS behavior. They do
+not establish Netwallet callback authenticity, actual captive-portal login, RADIUS,
+or end-to-end Internet reachability. Those remain blocking staging/contract checks.

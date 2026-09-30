@@ -40,8 +40,8 @@
 | Component | Production before rollout | Prepared target | Dependency / rollback |
 |---|---|---|---|
 | Database | migration `20260929213430` | `20260930000100`, then gated `20260930000200` | Additive objects remain; roll callers back first |
-| `initiate-recharge` | Edge v22 | repository version using provider-response RPC | Requires `000100`; restore v22 bundle |
-| `recharge-webhook` | Edge v18 | authenticated atomic callback | Blocked on official callback contract; restore v18 bundle |
+| `initiate-recharge` | Edge v23 (deployed 2026-09-30) | repository version using provider-response RPC | Requires `000100`; restore saved v22 bundle |
+| `recharge-webhook` | Edge v19 (deployed 2026-09-30) | authenticated atomic callback | Official contract verified; restore saved v18 bundle |
 | `purchase-bundle` | Edge v17 | atomic purchase RPC | Requires `000100` and adopted PWA key; restore v17 bundle |
 | `start-segment` | Edge v14 | atomic activation/retry contract | Requires `000200` and new relay; restore v14 bundle |
 | `end-segment` | Edge v12 | persisted revocation state | Requires `000200`; restore v12 bundle |
@@ -117,7 +117,7 @@ or end-to-end Internet reachability. Those remain blocking staging/contract chec
 | Versioning | Git `77ab809` plus local changes | local commit `3aabf22` | No push: `main` may be connected to an unidentified Netlify production site |
 | Backup | none recorded for this run | pre/post SQL dumps in `/private/tmp` with SHA-256 | Both dumps restored locally; production data must not enter Git |
 | Financial schema | remote migration `20260929213430` | remote migration `20260930000100` | 0 duplicate aggregator refs, negative balances, ledger mismatches or orphan wallet users; 17 transactions, 5 rights, 2 segments retained |
-| Edge callers | initiate v22, webhook v18, purchase v17 | unchanged | Previous bundles downloaded to `/private/tmp/konnectik-edge-before` for rollback |
+| Edge callers | initiate v22, webhook v18, purchase v17 | initiate v23, webhook v19, purchase v17 | Previous bundles downloaded to `/private/tmp/konnectik-edge-before` for rollback; malformed webhook returns 400 and unauthenticated initiation returns 401 |
 | PWA | Netlify version unknown | unchanged | Netlify CLI not authenticated and repository not linked locally |
 | Activation schema | absent | unchanged | `20260930000200` deliberately not applied |
 | Relay | SHA-256 `c7f3828c…b774` | unchanged | Active systemd service; no test router gate |
@@ -127,3 +127,9 @@ Production catalogue observation: three APs are marked online/connected, while t
 VPS reports eleven WireGuard peers with zero handshake in the last five minutes
 (four stale, seven never). This discrepancy blocks removal of the demo-state freeze
 until heartbeat semantics and user-visible effects are validated.
+
+Netwallet's official webhook documentation was located after the initial preflight:
+`POST`, mandatory `X-CallbackToken`, body fields `Status` and `TransactionId`, and
+SHA-256 input `{order id}_{secondary key}`. Delivery retry timing is not documented,
+so callback idempotence remains mandatory. The Supabase Edge secret name required
+by this contract is present; no secret value is recorded here.

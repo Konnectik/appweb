@@ -184,3 +184,16 @@ The health-only relay patches are independent of activation patch `0001`. Migrat
 undeployed pending an isolated CHR test. The backup commands are `install` of the
 named backup over `index.js`, `node --check`, then `systemctl restart
 konnectik-relay`.
+
+Repository and UI verification completed after the database/relay cutover:
+
+- `appweb` main commit `ddf9e1a`; the production AP/UI chunk is byte-identical
+  to the local build (SHA-256 `71a4691b…c55d`) and is served by Apache/Passenger.
+- `konnectik-hub` main commit `cb2a202`; CI run `36715029000` passed. The build
+  command itself runs the Edge boundary first, so a normal Lovable/Vite publish
+  cannot contain the removed shared Edge Functions.
+- Authenticated browser verification showed the AP as `Inconnue`, reason `No
+  WireGuard handshake`, GPS `Non vérifiée`, and the access action disabled while
+  the bundle catalogue remained visible.
+- No backup scheduler was enabled: the 30-second VPS heartbeat is authoritative;
+  a second writer is deferred until failover ownership and leases are specified.

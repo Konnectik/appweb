@@ -22,7 +22,9 @@
 3. **PWA compatibility phase.** Deploy the new PWA while the old functions are
    still present. Extra `activation_id`/GPS fields are ignored by the old function;
    the purchase key is already optional there. Confirm telemetry shows adoption.
-4. **Activation contract.** Apply migration `000200`, install the relay module and
+4. **Activation contract.** Reintroduce the blocked activation proposal under a
+   new timestamp later than every migration already applied, validate its
+   dependencies on `000600`, then install the relay module and
    operation-ID patch, then deploy `start-segment`. Old clients without GPS and
    `activation_id` are incompatible, hence the preceding PWA phase is mandatory.
 5. **Network verification.** Promote the versioned relay only after RouterOS
@@ -39,13 +41,13 @@
 
 | Component | Production before rollout | Prepared target | Dependency / rollback |
 |---|---|---|---|
-| Database | migration `20260929213430` | `20260930000100`, then gated `20260930000200` | Additive objects remain; roll callers back first |
+| Database | migration `20260929213430` | `20260930000100`, then a newly timestamped copy of the gated activation proposal | Additive objects remain; roll callers back first |
 | `initiate-recharge` | Edge v23 (deployed 2026-09-30) | repository version using provider-response RPC | Requires `000100`; restore saved v22 bundle |
 | `recharge-webhook` | Edge v19 (deployed 2026-09-30) | authenticated atomic callback | Official contract verified; restore saved v18 bundle |
 | `purchase-bundle` | Edge v17 | atomic purchase RPC | Requires `000100` and adopted PWA key; restore v17 bundle |
-| `start-segment` | Edge v14 | atomic activation/retry contract | Requires `000200` and new relay; restore v14 bundle |
-| `end-segment` | Edge v12 | persisted revocation state | Requires `000200`; restore v12 bundle |
-| `reconcile-network` | absent | authenticated scheduled worker | Requires `000200`, new relay, scheduler and runbook; undeploy caller only |
+| `start-segment` | Edge v14 | atomic activation/retry contract | Requires the newly timestamped activation migration and new relay; restore v14 bundle |
+| `end-segment` | Edge v12 | persisted revocation state | Requires the newly timestamped activation migration; restore v12 bundle |
+| `reconcile-network` | absent | authenticated scheduled worker | Requires the newly timestamped activation migration, new relay, scheduler and runbook; undeploy caller only |
 | PWA | Netlify deployment not yet identifiable from local CLI | stable purchase/activation IDs and GPS | Netlify previous deploy restore; deployment blocked until account/site access |
 | VPS relay | SHA-256 `c7f3828c…b774`, systemd service active | versioned patch plus `operation-core.mjs` | File backup + systemd restart to prior file; gated on test MikroTik |
 
@@ -119,7 +121,7 @@ or end-to-end Internet reachability. Those remain blocking staging/contract chec
 | Financial schema | remote migration `20260929213430` | remote migration `20260930000100` | 0 duplicate aggregator refs, negative balances, ledger mismatches or orphan wallet users; 17 transactions, 5 rights, 2 segments retained |
 | Edge callers | initiate v22, webhook v18, purchase v17 | initiate v23, webhook v19, purchase v17 | Previous bundles downloaded to `/private/tmp/konnectik-edge-before` for rollback; malformed webhook returns 400 and unauthenticated initiation returns 401 |
 | PWA | Netlify version unknown | unchanged | Netlify CLI not authenticated and repository not linked locally |
-| Activation schema | absent | unchanged | `20260930000200` deliberately not applied |
+| Activation schema | absent | unchanged | `20260930000200` deliberately not applied and moved to `supabase/migration-proposals`; it must return under a new later timestamp |
 | Relay | SHA-256 `c7f3828c…b774` | unchanged | Active systemd service; no test router gate |
 | Reconciler | absent | unchanged | Scheduler and real revocation gate not satisfied |
 
@@ -179,8 +181,8 @@ concurrency tests but not yet proven with an authentic provider sandbox delivery
 | AP state | demo trigger forced online/connected | migration `20260930000300`; transactional `record_ap_health`; safe catalogue RPC | After seven heartbeat cycles: 3 `unknown`, 0 legacy online, 0 tunnel connected, reason `No WireGuard handshake`. |
 | Relay heartbeat | direct independent AP/log writes | health-only authoritative RPC writer | Executed SHA-256 `043b76b6…ab2`; backup `/opt/konnectik-relay/index.js.bak-20260930-before-authoritative`. |
 
-The health-only relay patches are independent of activation patch `0001`. Migration
-`000200`, strict `start-segment`, `end-segment` and network reconciliation remain
+The health-only relay patches are independent of activation patch `0001`. The
+former `000200` proposal, strict `start-segment`, `end-segment` and network reconciliation remain
 undeployed pending an isolated CHR test. The backup commands are `install` of the
 named backup over `index.js`, `node --check`, then `systemctl restart
 konnectik-relay`.
@@ -218,5 +220,5 @@ can ever pass the API and Hotspot gates.
 
 Migration `20260930000500` preserves the last known handshake across relay
 restarts while keeping stale or missing evidence non-online. It was tested on the
-ephemeral snapshot and deployed alone; activation migration `000200` remains
+ephemeral snapshot and deployed alone; the former activation migration `000200` remains
 absent.

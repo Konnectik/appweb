@@ -1,4 +1,5 @@
--- Run after 20260930000300_authoritative_ap_availability.sql in one transaction.
+-- Run after 20260930000300_authoritative_ap_availability.sql. Synthetic rows roll back.
+begin;
 -- All identifiers are synthetic and the surrounding harness always rolls back.
 create or replace function pg_temp.assert_true(value boolean, message text)
 returns void language plpgsql as $$
@@ -82,3 +83,4 @@ select pg_temp.assert_true(
    where ap.id = '20000000-0000-0000-0000-000000000001'),
   'relay restart must preserve last evidence without leaving AP online'
 );
+rollback;

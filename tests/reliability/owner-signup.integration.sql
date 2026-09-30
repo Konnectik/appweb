@@ -1,4 +1,5 @@
--- Run after 20260930000400_lock_public_owner_signup.sql in a transaction.
+-- Run after 20260930000400_lock_public_owner_signup.sql. Synthetic rows roll back.
+begin;
 -- Identifiers are synthetic; the harness always rolls back.
 create or replace function pg_temp.assert_true(value boolean, message text)
 returns void language plpgsql as $$
@@ -42,3 +43,4 @@ select pg_temp.assert_true(
   and not has_function_privilege('authenticated', 'public.handle_new_user()', 'EXECUTE'),
   'public roles must not execute handle_new_user directly'
 );
+rollback;

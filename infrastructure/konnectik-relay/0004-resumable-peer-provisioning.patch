@@ -1,0 +1,57 @@
+--- a/index.js
++++ b/index.js
+@@ -6,6 +6,7 @@
+ import { promisify } from "util";
+ import { createClient } from "@supabase/supabase-js";
+ import WebSocket from "ws";
++import { ensurePeer, parseWgDump, readPeerStatus } from "./peer-provisioning.mjs";
+ 
+ const supabase = createClient(
+   process.env.SUPABASE_URL,
+@@ -197,17 +198,38 @@
+ });
+ 
+ app.post("/internal/add-peer", requireApiKey, async (req, res) => {
+-  const { public_key, assigned_ip } = req.body;
+-  if (!public_key || !assigned_ip) {
+-    return res.status(400).json({ error: "public_key, assigned_ip required" });
++  const { operation_id, public_key, assigned_ip } = req.body;
++  if (!public_key || !assigned_ip) {
++    return res.status(400).json({ error: "public_key, assigned_ip required" });
+   }
+   try {
+-    // Add the peer to wg0 with persistence (SaveConfig=true in wg0.conf)
+-    await exec(`wg set wg0 peer "${public_key}" allowed-ips ${assigned_ip}/32`);
+-    // Trigger save (wg-quick saves on stop, but to persist immediately):
+-    await exec("wg-quick save wg0");
+-    res.json({ ok: true, peer: public_key, assigned_ip });
++    const result = await ensurePeer(exec, public_key, assigned_ip);
++    if (result.status === "conflict") return res.status(409).json(result);
++    res.json({ ok: true, operation_id, ...result });
++  } catch (err) {
++    res.status(400).json({ error: err.message });
++  }
++});
++
++// Read-back used after a timeout. This never changes wg0.
++app.post("/internal/peer-status", requireApiKey, async (req, res) => {
++  const { operation_id, public_key, assigned_ip } = req.body;
++  if (!operation_id || !public_key || !assigned_ip) {
++    return res.status(400).json({ error: "operation_id, public_key, assigned_ip required" });
++  }
++  try {
++    res.json({ operation_id, ...(await readPeerStatus(exec, public_key, assigned_ip)) });
+   } catch (err) {
++    res.status(400).json({ error: err.message });
++  }
++});
++
++// Authenticated inventory for reconciliation. No peer is added or removed.
++app.get("/internal/peers", requireApiKey, async (_req, res) => {
++  try {
++    const { stdout } = await exec("wg show wg0 dump");
++    res.json({ peers: parseWgDump(stdout) });
++  } catch (err) {
+     res.status(500).json({ error: err.message });
+   }
+ });

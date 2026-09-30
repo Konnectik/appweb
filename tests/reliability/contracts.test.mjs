@@ -32,3 +32,12 @@ test("activation propagates GPS and a stable operation ID", async () => {
   assert.match(source, /user_lat: location\.latitude/)
   assert.match(source, /activation_id/)
 })
+
+test("purchase and activation command IDs survive a page refresh", async () => {
+  const source = await read("hooks/use-app-state.ts")
+  assert.match(source, /sessionStorage\.getItem\(storageKey\)/)
+  assert.match(source, /PURCHASE_COMMAND_STORAGE/)
+  assert.match(source, /ACTIVATION_COMMAND_STORAGE/)
+  assert.ok(source.indexOf("sessionStorage.setItem") < source.indexOf("purchaseBundleFn(plan.id"))
+  assert.ok(source.indexOf("sessionStorage.setItem") < source.indexOf("startSegmentFn(bundleId"))
+})

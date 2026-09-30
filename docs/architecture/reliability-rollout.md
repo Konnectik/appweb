@@ -133,3 +133,17 @@ Netwallet's official webhook documentation was located after the initial preflig
 SHA-256 input `{order id}_{secondary key}`. Delivery retry timing is not documented,
 so callback idempotence remains mandatory. The Supabase Edge secret name required
 by this contract is present; no secret value is recorded here.
+
+The production PWA at `https://app.konnectik.cm/` serves the same main JavaScript
+bundle bytes as the local `d8b587c` build (SHA-256 `f0221f9d…c9aa`). Observable DNS
+and HTTP metadata do not identify Netlify: the hostname resolves to a standalone IP
+and responds with Apache/Phusion Passenger headers. Consequently, a Netlify deploy
+ID and Netlify-native previous deploy remain unverified; Git commit rollback is the
+available reproducible rollback unit.
+
+The first deployed compatibility bundle retained command IDs only in React refs.
+That survived double-clicks but not a page refresh after an ambiguous response. The
+follow-up stores purchase and activation commands in `sessionStorage` before calls
+and removes them only after a known success. Clients on the immediately preceding
+bundle already send purchase idempotency keys, so the atomic purchase caller remains
+compatible during the transition.

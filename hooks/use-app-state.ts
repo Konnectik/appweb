@@ -41,6 +41,29 @@ import { mockReferralStats, computeBundleRemainingMinutes, getActiveBundle, getA
 export type Screen = "main" | "notifications" | "rewards" | "profile" | "settings" | "help" | "login" | "register" | "bundles" | "usage" | "gifts"
 export type TabId = "wallet" | "map" | "sessions"
 
+type StableCommand = { intent: string; key: string }
+const PURCHASE_COMMAND_STORAGE = "konnectik:purchase-command"
+const ACTIVATION_COMMAND_STORAGE = "konnectik:activation-command"
+
+function stableCommand(ref: { current: StableCommand | null }, storageKey: string, intent: string): StableCommand {
+  if (ref.current?.intent === intent) return ref.current
+  let stored: StableCommand | null = null
+  try {
+    const raw = sessionStorage.getItem(storageKey)
+    const parsed = raw ? JSON.parse(raw) : null
+    if (parsed?.intent === intent && typeof parsed.key === "string") stored = parsed
+  } catch { /* unavailable/corrupt storage: generate a fresh command */ }
+  const command = stored ?? { intent, key: crypto.randomUUID() }
+  ref.current = command
+  try { sessionStorage.setItem(storageKey, JSON.stringify(command)) } catch { /* in-memory fallback */ }
+  return command
+}
+
+function clearStableCommand(ref: { current: StableCommand | null }, storageKey: string) {
+  ref.current = null
+  try { sessionStorage.removeItem(storageKey) } catch { /* in-memory fallback */ }
+}
+
 // --- DB → UI mapping --------------------------------------------------------
 
 function durationToMinutes(d: number, unit: string | null): number {
@@ -383,8 +406,8 @@ export function useAppState() {
   }, [pendingRecharge, rechargeWallet])
 
   const purchaseInFlightRef = useRef(false)
-  const purchaseCommandRef = useRef<{ intent: string; key: string } | null>(null)
-  const activationCommandRef = useRef<{ intent: string; key: string } | null>(null)
+  const purchaseCommandRef = useRef<StableCommand | null>(null)
+  const activationCommandRef = useRef<StableCommand | null>(null)
 
   const requestActivationLocation = useCallback((): Promise<ActivationLocation> => {
     return new Promise((resolve, reject) => {
@@ -420,11 +443,9 @@ export function useAppState() {
     try {
       const location = await requestActivationLocation()
       const intent = `${bundleId}:${ap.id}`
-      if (!activationCommandRef.current || activationCommandRef.current.intent !== intent) {
-        activationCommandRef.current = { intent, key: crypto.randomUUID() }
-      }
-      await startSegmentFn(bundleId, ap.id, location, undefined, activationCommandRef.current.key)
-      activationCommandRef.current = null
+      const command = stableCommand(activationCommandRef, ACTIVATION_COMMAND_STORAGE, intent)
+      await startSegmentFn(bundleId, ap.id, location, undefined, command.key)
+      clearStableCommand(activationCommandRef, ACTIVATION_COMMAND_STORAGE)
       toast.success("Autorisation réseau appliquée", {
         description: "La connexion Internet sera confirmée par le portail réseau.",
       })
@@ -443,15 +464,13 @@ export function useAppState() {
     setActionError(null)
     try {
       const intent = `${user.id}:${plan.id}:${ap.id}`
-      if (!purchaseCommandRef.current || purchaseCommandRef.current.intent !== intent) {
-        purchaseCommandRef.current = { intent, key: crypto.randomUUID() }
-      }
-      const result = await purchaseBundleFn(plan.id, purchaseCommandRef.current.key)
+      const command = stableCommand(purchaseCommandRef, PURCHASE_COMMAND_STORAGE, intent)
+      const result = await purchaseBundleFn(plan.id, command.key)
       await auth.refreshProfile()
       toast.success("Bundle acheté", { description: plan.name })
       setShowBundlePurchaseConfirm(false)
       setSelectedPlan(null)
-      purchaseCommandRef.current = null
+      clearStableCommand(purchaseCommandRef, PURCHASE_COMMAND_STORAGE)
       // Activation is a separate, explicit step. A GPS refusal keeps the paid
       // entitlement intact and available from the Sessions/Map screens.
       await startSession(result.bundle_id, ap)

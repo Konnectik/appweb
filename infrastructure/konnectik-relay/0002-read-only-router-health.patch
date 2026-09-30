@@ -1,0 +1,20 @@
+--- a/index.js
++++ b/index.js
+@@ -83,6 +83,17 @@
+ 
+ // --- Endpoints -------------------------------------------------------
+ 
++// Read-only readiness probe. It never creates a Hotspot user and never treats
++// a WireGuard handshake as proof that RouterOS or Hotspot is usable.
++app.post("/router/health", requireApiKey, async (req, res) => {
++  try {
++    res.json(await networkOperations.checkRouterHealth(req.body));
++  } catch (err) {
++    console.error(`[router-health] ${err.message}`);
++    res.status(400).json({ error: err.message });
++  }
++});
++
+ // Health check (no auth)
+ app.get("/health", (req, res) => {
+   res.json({ ok: true, ts: Date.now() });

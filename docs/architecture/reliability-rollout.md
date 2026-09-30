@@ -169,3 +169,18 @@ command. Runtime log inspection remains unverified without dashboard/log-API acc
 No official Netwallet sandbox callback event was available from the public docs or
 current credentials, so exactly-once production credit remains supported by the SQL
 concurrency tests but not yet proven with an authentic provider sandbox delivery.
+
+### AP truth and public-signup deployment — 2026-09-30
+
+| Component | Before | After | Production proof / rollback |
+|---|---|---|---|
+| Public signup | Browser metadata `signup_source=platform` created `owner` plus provider | migration `20260930000400`; every public signup receives `user` | Hostile technical signup received `user`, zero provider rows. Existing owners untouched. Rollback is the previous `handle_new_user`, but reopening this path is prohibited. |
+| Relay health endpoint | `/hotspot/health` checked identity only | independent `/router/health` checks RouterOS resource and Hotspot profile, five-second deadline, no mutation | Executed relay SHA-256 `0c1f8ac8…d6c`; backup `/opt/konnectik-relay/index.js.bak-20260930-aphealth`. One configured router checked: API false, Hotspot false, configuration applied zero. |
+| AP state | demo trigger forced online/connected | migration `20260930000300`; transactional `record_ap_health`; safe catalogue RPC | After seven heartbeat cycles: 3 `unknown`, 0 legacy online, 0 tunnel connected, reason `No WireGuard handshake`. |
+| Relay heartbeat | direct independent AP/log writes | health-only authoritative RPC writer | Executed SHA-256 `043b76b6…ab2`; backup `/opt/konnectik-relay/index.js.bak-20260930-before-authoritative`. |
+
+The health-only relay patches are independent of activation patch `0001`. Migration
+`000200`, strict `start-segment`, `end-segment` and network reconciliation remain
+undeployed pending an isolated CHR test. The backup commands are `install` of the
+named backup over `index.js`, `node --check`, then `systemctl restart
+konnectik-relay`.

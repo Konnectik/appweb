@@ -1,0 +1,83 @@
+--- a/index.js
++++ b/index.js
+@@ -239,6 +239,10 @@
+     let lastSeen = null;
+     let latencyMs = null;
+     let healthStatus = "down";
++    let routerApiOk = false;
++    let hotspotOk = false;
++    let healthReason = null;
++    if (peer?.latest_handshake > 0) lastSeen = new Date(peer.latest_handshake * 1000).toISOString();
+ 
+     if (peer && peer.latest_handshake > 0 && now - peer.latest_handshake < HANDSHAKE_STALE_S) {
+       // Tunnel UP — vérifier le routeur via REST
+@@ -246,46 +250,41 @@
+       lastSeen = new Date(peer.latest_handshake * 1000).toISOString();
+ 
+       if (ap.router_ip) {
+-        const ping = await pingMikrotik(ap.router_ip);
+-        latencyMs = ping.latency;
+-        if (ping.ok) {
++        const health = await networkOperations.checkRouterHealth({ router_ip: ap.router_ip });
++        latencyMs = health.latency_ms;
++        routerApiOk = health.router_api_ok === true;
++        hotspotOk = health.hotspot_ok === true;
++        healthReason = health.reason || null;
++        if (routerApiOk && hotspotOk) {
+           apStatus = "online";
+-          healthStatus = ping.latency < 1500 ? "ok" : "degraded";
++          healthStatus = latencyMs < 1500 ? "ok" : "degraded";
+           connected++;
+         } else {
+-          apStatus = "maintenance";
++          apStatus = "offline";
+           healthStatus = "degraded";
+           unreachable++;
+         }
+       } else {
+-        // Pas de router_ip configurée — on considère juste le tunnel up
+-        apStatus = "online";
+-        healthStatus = "ok";
+-        connected++;
++        healthReason = "router_ip is not configured";
++        unreachable++;
+       }
+     } else {
++      healthReason = peer?.latest_handshake > 0 ? "WireGuard handshake is stale" : "No WireGuard handshake";
+       disconnected++;
+     }
+ 
+-    // 4. Update AP si état changé
+-    const updates = { tunnel_status: tunnelStatus };
+-    if (lastSeen) updates.tunnel_last_seen = lastSeen;
+-    if (apStatus !== ap.status) updates.status = apStatus;
+-
+-    const { error: updErr } = await supabase
+-      .from("access_points")
+-      .update(updates)
+-      .eq("id", ap.id);
+-    if (updErr) console.error(`[heartbeat] update AP ${ap.id}:`, updErr.message);
+-
+-    // 5. Log dans ap_health_log si on a une mesure
+-    if (latencyMs !== null) {
+-      await supabase.from("ap_health_log").insert({
+-        ap_id: ap.id,
+-        status: healthStatus,
+-        latency_ms: latencyMs,
+-      });
+-    }
++    // DB RPC is the only state owner: evidence and compatibility fields are
++    // committed atomically. Never write access_points status independently.
++    const { error: healthErr } = await supabase.rpc("record_ap_health", {
++      p_ap_id: ap.id,
++      p_tunnel_last_seen: lastSeen,
++      p_router_api_ok: routerApiOk,
++      p_hotspot_ok: hotspotOk,
++      p_latency_ms: latencyMs,
++      p_reason: healthReason,
++      p_source: "vps-relay-heartbeat",
++    });
++    if (healthErr) console.error(`[heartbeat] record health ${ap.id}:`, healthErr.message);
+   }
+ 
+   console.log(`[heartbeat] connected=${connected} disconnected=${disconnected} unreachable=${unreachable}`);

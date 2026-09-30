@@ -83,13 +83,22 @@ function mapAP(ap: DbAP): UiAP {
     location: ap.location || "",
     provider_id: ap.provider_id,
     provider_name: "",
-    status: (ap.status as UiAP["status"]) || "online",
-    latitude: ap.latitude ?? 0,
-    longitude: ap.longitude ?? 0,
+    status: (ap.availability_status as UiAP["status"]) || "unknown",
+    zone_label: ap.zone_label || "K-Zone",
+    lat: ap.latitude ?? 0,
+    lng: ap.longitude ?? 0,
+    latitude: ap.latitude ?? undefined,
+    longitude: ap.longitude ?? undefined,
+    ssid: ap.ssid ?? "",
+    bssid: "",
     propagation_radius_m: ap.propagation_radius_m ?? 60,
-    distance_m: 0,
+    distance_m: undefined,
+    availability_checked_at: ap.availability_checked_at,
+    availability_reason: ap.availability_reason,
+    proximity_status: "unverified",
+    avg_rating: ap.avg_rating ? Number(ap.avg_rating) : 0,
     rating: ap.avg_rating ? Number(ap.avg_rating) : 0,
-  } as UiAP
+  }
 }
 
 function mapPlan(b: DbBundle): UiPlan {
@@ -98,10 +107,11 @@ function mapPlan(b: DbBundle): UiPlan {
     name: b.name,
     price_xaf: b.price,
     duration_minutes: durationToMinutes(b.duration, b.duration_unit),
+    speed_profile: b.speed_profile_name ?? "",
     session_type: (b.session_type as UiPlan["session_type"]) ?? "paid",
     is_active: b.is_active ?? true,
     speed_profile_name: b.speed_profile_name ?? null,
-  } as UiPlan
+  }
 }
 
 function mapUB(ub: DbUB, planNameById: Map<string, string>): UiUB {
@@ -424,6 +434,7 @@ export function useAppState() {
           latitude: position.coords.latitude,
           longitude: position.coords.longitude,
           accuracy_m: position.coords.accuracy,
+          captured_at: new Date(position.timestamp).toISOString(),
         }),
         (error) => {
           const message = error.code === error.PERMISSION_DENIED

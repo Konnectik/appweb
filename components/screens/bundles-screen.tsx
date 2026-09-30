@@ -33,6 +33,8 @@ export function BundlesScreen({
   onAddFunds,
 }: BundlesScreenProps) {
   const isOnline = ap.status === "online"
+  const proximityVerified = ap.proximity_status === "verified"
+  const canActivate = isOnline && proximityVerified
   const availablePlans = plans.filter((p) => {
     if (!p.is_active) return false
     if (p.session_type === "gift" && !isEligibleForTrial) return false
@@ -73,7 +75,7 @@ export function BundlesScreen({
                 isOnline ? "bg-white text-primary" : "bg-white/20 text-white"
               )}
             >
-              {isOnline ? "● En ligne" : ap.status === "maintenance" ? "Maintenance" : "Hors-ligne"}
+              {isOnline ? "● En ligne" : ap.status === "maintenance" ? "Maintenance" : ap.status === "unknown" ? "Inconnue" : "Hors-ligne"}
             </div>
           </div>
           <div className="flex items-center gap-5 pt-3 border-t border-white/20">
@@ -102,7 +104,7 @@ export function BundlesScreen({
       )}
 
       {/* Resume CTA */}
-      {!isConnected && hasResumableBundle && resumableMinutes && resumableMinutes > 0 && isOnline && (
+      {!isConnected && hasResumableBundle && resumableMinutes && resumableMinutes > 0 && canActivate && (
         <div className="px-5 pt-3">
           <Button onClick={onResume} className="w-full h-14 text-base font-semibold gap-3">
             <Play className="w-5 h-5" />
@@ -120,8 +122,21 @@ export function BundlesScreen({
           <p className="text-sm text-muted-foreground">
             {ap.status === "maintenance"
               ? "Cette K-Zone est en maintenance."
+              : ap.status === "unknown"
+              ? "La disponibilité de cette K-Zone n’est pas encore vérifiée."
               : "Cette K-Zone est hors-ligne pour le moment."}
           </p>
+        </div>
+      )}
+
+      {isOnline && !proximityVerified && (
+        <div className="mx-5 mt-3 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-center">
+          <p className="text-sm text-amber-700">
+            {ap.proximity_status === "out-of-range"
+              ? "Vous êtes hors de la zone de couverture configurée."
+              : "Proximité non vérifiée. Une position récente et précise est nécessaire pour activer."}
+          </p>
+          <p className="text-xs text-muted-foreground mt-1">La proximité GPS ne prouve pas la réception du SSID.</p>
         </div>
       )}
 
@@ -141,7 +156,7 @@ export function BundlesScreen({
             {availablePlans.map((plan) => {
               const isFree = plan.price_xaf === 0
               const isAffordable = plan.price_xaf <= walletBalance
-              const isDisabled = !isOnline || (!isFree && !isAffordable)
+              const isDisabled = !canActivate || (!isFree && !isAffordable)
 
               return (
                 <button

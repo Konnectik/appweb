@@ -1,7 +1,8 @@
 // Konnectik Mock Data Store
 // Complete test data for all user story flows
 
-export type APStatus = "online" | "offline" | "maintenance"
+export type APStatus = "online" | "offline" | "maintenance" | "unknown"
+export type ProximityStatus = "verified" | "out-of-range" | "unverified"
 export type BundleStatus = "active" | "exhausted" | "expired"
 export type SegmentStatus = "pending" | "active" | "completed" | "terminated" | "failed"
 export type TransactionType = "recharge" | "debit" | "refund" | "gift"
@@ -17,13 +18,21 @@ export interface AccessPoint {
   provider_name: string
   lat: number
   lng: number
+  latitude?: number
+  longitude?: number
+  location?: string
   ssid: string
   bssid: string
   propagation_radius_m: number
   status: APStatus
   avg_rating: number
+  rating?: number
   distance_m?: number
   rssi_dbm?: number
+  availability_checked_at?: string | null
+  availability_reason?: string | null
+  proximity_status?: ProximityStatus
+  location_accuracy_m?: number
 }
 
 export const mockAccessPoints: AccessPoint[] = [
@@ -114,6 +123,7 @@ export interface Plan {
   price_xaf: number
   duration_minutes: number
   speed_profile: string
+  speed_profile_name?: string | null
   session_type: SessionType
   is_active: boolean
 }

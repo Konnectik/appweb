@@ -6,13 +6,21 @@ import { Locate } from "lucide-react"
 import type { AccessPoint as RealAccessPoint } from "@/lib/supabase/types"
 import type { AccessPoint as MockAccessPoint } from "@/lib/mock-data"
 
-// Bridge: accept the legacy mock shape AND the real Supabase shape.
-type AnyAP = MockAccessPoint | RealAccessPoint
+type UserLocation = { latitude: number; longitude: number; accuracy_m: number; captured_at: string }
 
-function toRealAP(ap: AnyAP): RealAccessPoint {
-  // If it already looks like the Supabase shape (has zone_label), keep it.
-  if ("zone_label" in ap) return ap as RealAccessPoint
-  const m = ap as MockAccessPoint
+function distanceMeters(a: UserLocation, ap: MockAccessPoint) {
+  const lat = ap.latitude ?? ap.lat
+  const lng = ap.longitude ?? ap.lng
+  if (typeof lat !== "number" || typeof lng !== "number") return undefined
+  const toRad = (value: number) => value * Math.PI / 180
+  const dLat = toRad(lat - a.latitude)
+  const dLng = toRad(lng - a.longitude)
+  const value = Math.sin(dLat / 2) ** 2
+    + Math.cos(toRad(a.latitude)) * Math.cos(toRad(lat)) * Math.sin(dLng / 2) ** 2
+  return 2 * 6_371_000 * Math.asin(Math.sqrt(value))
+}
+
+function toRealAP(m: MockAccessPoint): RealAccessPoint {
   return {
     id: m.id,
     provider_id: (m as any).provider_id ?? "",
@@ -24,13 +32,19 @@ function toRealAP(ap: AnyAP): RealAccessPoint {
     propagation_radius_m: (m as any).propagation_radius_m ?? 60,
     status: ((m as any).status ?? "online") as RealAccessPoint["status"],
     avg_rating: (m as any).rating ?? null,
+    availability_status: ((m as any).status ?? "unknown") as RealAccessPoint["availability_status"],
+    availability_checked_at: (m as any).availability_checked_at ?? null,
+    availability_reason: (m as any).availability_reason ?? null,
+    router_api_ok: null,
+    hotspot_ok: null,
+    tunnel_last_seen: null,
   }
 }
 
 interface MapScreenProps {
-  accessPoints: AnyAP[]
-  onAPSelect: (ap: AnyAP) => void
-  onAPAccess?: (ap: AnyAP) => void
+  accessPoints: MockAccessPoint[]
+  onAPSelect: (ap: MockAccessPoint) => void
+  onAPAccess?: (ap: MockAccessPoint) => void
   hasResumableBundle?: boolean
   resumableBundleMinutes?: number
   activeAPId?: string | null
@@ -44,7 +58,7 @@ export function MapScreen({
   resumableBundleMinutes,
   activeAPId,
 }: MapScreenProps) {
-  const [userLocation, setUserLocation] = useState<[number, number] | null>(null)
+  const [userLocation, setUserLocation] = useState<UserLocation | null>(null)
   const [recenterTick, setRecenterTick] = useState(0)
   const [geoError, setGeoError] = useState<string | null>(null)
 
@@ -60,7 +74,12 @@ export function MapScreen({
     }
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        setUserLocation([pos.coords.latitude, pos.coords.longitude])
+        setUserLocation({
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+          accuracy_m: pos.coords.accuracy,
+          captured_at: new Date(pos.timestamp).toISOString(),
+        })
         setGeoError(null)
       },
       (err) => {
@@ -79,8 +98,23 @@ export function MapScreen({
   }, [])
 
   // Map raw items to the shape Leaflet expects, keep an index for original lookup
-  const realAPs = accessPoints.map(toRealAP)
-  const lookup = new Map(accessPoints.map((ap) => [ap.id, ap]))
+  const enrichedAPs = accessPoints.map((ap) => {
+    if (!userLocation) return { ...ap, proximity_status: "unverified" as const, distance_m: undefined }
+    const distance = distanceMeters(userLocation, ap)
+    const radius = ap.propagation_radius_m ?? 0
+    const accurate = userLocation.accuracy_m <= 100
+    const verified = typeof distance === "number" && accurate && distance + userLocation.accuracy_m <= radius
+    return {
+      ...ap,
+      distance_m: distance == null ? undefined : Math.round(distance),
+      location_accuracy_m: userLocation.accuracy_m,
+      proximity_status: verified ? "verified" as const
+        : typeof distance === "number" && accurate && distance > radius ? "out-of-range" as const
+        : "unverified" as const,
+    }
+  })
+  const realAPs = enrichedAPs.map(toRealAP)
+  const lookup = new Map(enrichedAPs.map((ap) => [ap.id, ap]))
 
   const handleSelect = (real: RealAccessPoint) => {
     const original = lookup.get(real.id)
@@ -96,7 +130,7 @@ export function MapScreen({
     <div className="flex-1 relative overflow-hidden">
       <MapCanvas
         accessPoints={realAPs}
-        userLocation={userLocation}
+        userLocation={userLocation ? [userLocation.latitude, userLocation.longitude] : null}
         activeAPId={activeAPId}
         onAPSelect={handleSelect}
         onAPAccess={handleAccess}

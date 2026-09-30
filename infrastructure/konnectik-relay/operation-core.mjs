@@ -57,5 +57,33 @@ export function createNetworkOperations({ routerCall, store }) {
     });
   }
 
-  return { addUser, removeUser };
+  async function checkRouterHealth(input) {
+    const { router_ip } = input;
+    if (!router_ip) throw new Error('router_ip required');
+    const started = Date.now();
+    try {
+      const resource = await routerCall(router_ip, 'GET', '/system/resource');
+      const hotspot = await routerCall(router_ip, 'GET', '/ip/hotspot/profile');
+      const routerApiOk = Boolean(resource) && (Array.isArray(resource) ? resource.length > 0 : true);
+      const hotspotOk = Array.isArray(hotspot) && hotspot.length > 0;
+      return {
+        router_api_ok: routerApiOk,
+        hotspot_ok: hotspotOk,
+        latency_ms: Date.now() - started,
+        configuration_applied: false,
+        internet_access_confirmed: false,
+      };
+    } catch (error) {
+      return {
+        router_api_ok: false,
+        hotspot_ok: false,
+        latency_ms: Date.now() - started,
+        reason: error.message,
+        configuration_applied: false,
+        internet_access_confirmed: false,
+      };
+    }
+  }
+
+  return { addUser, removeUser, checkRouterHealth };
 }

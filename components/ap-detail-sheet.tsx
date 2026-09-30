@@ -53,8 +53,12 @@ export function APDetailSheet({
   }
 
   const isOnline = ap.status === "online"
-  const isInRange = ap.distance_m ? ap.distance_m <= ap.propagation_radius_m : true
-  const canConnect = isOnline && isInRange
+  const proximityVerified = ap.proximity_status === "verified"
+  const canConnect = isOnline && proximityVerified
+  const checkedAt = ap.availability_checked_at ? new Date(ap.availability_checked_at) : null
+  const checkedLabel = checkedAt && Number.isFinite(checkedAt.getTime())
+    ? checkedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : "jamais"
 
   // Filter to only show active paid plans (exclude trials if not eligible)
   const availablePlans = plans.filter(p => {
@@ -77,8 +81,8 @@ export function APDetailSheet({
             <h2 className="text-lg font-semibold text-foreground">{ap.name}</h2>
             <span className={cn(
               "w-2 h-2 rounded-full",
-              isOnline && isInRange && "bg-[#22C55E]",
-              isOnline && !isInRange && "bg-[#F59E0B]",
+              isOnline && proximityVerified && "bg-[#22C55E]",
+              isOnline && !proximityVerified && "bg-[#F59E0B]",
               !isOnline && "bg-muted-foreground"
             )} />
           </div>
@@ -99,7 +103,7 @@ export function APDetailSheet({
       <div className="flex items-center gap-6 px-5 pb-5 border-b border-border">
         <div className="flex items-center gap-2">
           <SignalBars strength={getSignalStrength(ap.rssi_dbm)} />
-          <span className="text-sm text-muted-foreground">Signal</span>
+          <span className="text-sm text-muted-foreground">Signal non mesuré</span>
         </div>
         <div className="flex items-center gap-1.5">
           <MapPin className="w-4 h-4 text-muted-foreground" />
@@ -110,6 +114,19 @@ export function APDetailSheet({
           <span className="text-sm text-foreground font-medium">
             {(ap.rating ?? ap.avg_rating ?? 0).toFixed(1)}
           </span>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 px-5 pb-4 text-xs border-b border-border">
+        <div>
+          <p className="text-muted-foreground">Disponibilité</p>
+          <p className="font-medium">{isOnline ? "En ligne" : ap.status === "maintenance" ? "Maintenance" : ap.status === "offline" ? "Hors ligne" : "Inconnue"}</p>
+          <p className="text-muted-foreground">Vérifiée : {checkedLabel}</p>
+        </div>
+        <div>
+          <p className="text-muted-foreground">Proximité GPS</p>
+          <p className="font-medium">{proximityVerified ? "Vérifiée" : ap.proximity_status === "out-of-range" ? "Hors zone" : "Non vérifiée"}</p>
+          <p className="text-muted-foreground">Ne confirme pas la réception Wi-Fi</p>
         </div>
       </div>
 
@@ -140,10 +157,12 @@ export function APDetailSheet({
       )}
 
       {/* Out of range warning */}
-      {!canConnect && isOnline && (
+      {!proximityVerified && isOnline && (
         <div className="px-5 py-4 bg-[#F59E0B]/10 border-b border-[#F59E0B]/20">
           <p className="text-sm text-[#F59E0B] text-center">
-            Move closer to connect ({formatDistance(ap.distance_m)} away, {ap.propagation_radius_m}m range)
+            {ap.proximity_status === "out-of-range"
+              ? `Vous êtes hors de la zone configurée (${formatDistance(ap.distance_m)}, rayon ${ap.propagation_radius_m}m).`
+              : "Proximité non vérifiée : autorisez une position récente et précise pour vous connecter."}
           </p>
         </div>
       )}
@@ -152,7 +171,10 @@ export function APDetailSheet({
       {!isOnline && (
         <div className="px-5 py-4 bg-muted border-b border-border">
           <p className="text-sm text-muted-foreground text-center">
-            This K-Zone is currently offline
+            {ap.status === "maintenance" ? "Cette K-Zone est en maintenance."
+              : ap.status === "unknown" ? "La disponibilité de cette K-Zone n’est pas vérifiée."
+              : "Cette K-Zone est actuellement hors ligne."}
+            {ap.availability_reason ? ` ${ap.availability_reason}` : ""}
           </p>
         </div>
       )}

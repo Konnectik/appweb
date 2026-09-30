@@ -153,7 +153,7 @@ export default function LeafletMap({
                     <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 2 }}>{ap.zone_label}</div>
                     <div style={{ fontSize: 12, color: "#64748B" }}>{ap.location}</div>
                     <div style={{ fontSize: 11, marginTop: 6, color: ap.status === "online" ? "#22C55E" : "#94A3B8", fontWeight: 500 }}>
-                      ● {ap.status === "online" ? "En ligne" : ap.status === "maintenance" ? "Maintenance" : "Hors-ligne"}
+                      ● {ap.status === "online" ? "En ligne" : ap.status === "maintenance" ? "Maintenance" : ap.status === "unknown" ? "Disponibilité inconnue" : "Hors-ligne"}
                     </div>
                     <button
                       type="button"

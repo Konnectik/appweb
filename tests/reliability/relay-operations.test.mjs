@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createNetworkOperations } from '../../infrastructure/konnectik-relay/operation-core.mjs';
 
 function fakeRouter() {
@@ -48,4 +49,49 @@ test('concurrent stop is idempotent', async () => {
   const stop = { operation_id: 'stop-1', router_ip: 'router', username: 'user-1' };
   const [a, b] = await Promise.all([ops.removeUser(stop), ops.removeUser(stop)]);
   assert.equal(a.status, 'revoked'); assert.equal(b.status, 'revoked'); assert.equal(router.users.size, 0);
+});
+
+test('health check reads RouterOS and Hotspot without creating a user', async () => {
+  const router = fakeRouter();
+  const calls = [];
+  const result = await createNetworkOperations({
+    store: memoryStore(),
+    routerCall: async (ip, method, path, body) => {
+      calls.push({ ip, method, path, body });
+      if (path === '/system/resource') return { uptime: '1h' };
+      if (path === '/ip/hotspot/profile') return [{ name: 'default' }];
+      throw new Error('unexpected route');
+    },
+  }).checkRouterHealth({ router_ip: 'router' });
+  assert.equal(result.router_api_ok, true);
+  assert.equal(result.hotspot_ok, true);
+  assert.equal(result.configuration_applied, false);
+  assert.equal(calls.every((call) => call.method === 'GET'), true);
+  assert.equal(router.users.size, 0);
+});
+
+test('RouterOS API failure makes health unavailable', async () => {
+  const result = await createNetworkOperations({
+    store: memoryStore(),
+    routerCall: async () => { throw new Error('router down'); },
+  }).checkRouterHealth({ router_ip: 'router' });
+  assert.equal(result.router_api_ok, false);
+  assert.equal(result.hotspot_ok, false);
+});
+
+test('authoritative heartbeat patch records health through one RPC', () => {
+  const patch = readFileSync('infrastructure/konnectik-relay/0003-authoritative-health-heartbeat.patch', 'utf8');
+  assert.match(patch, /supabase\.rpc\("record_ap_health"/);
+  assert.doesNotMatch(patch, /\.from\("access_points"\)\n\+\s*\.update/);
+  assert.match(patch, /routerApiOk && hotspotOk/);
+  assert.match(patch, /No WireGuard handshake/);
+});
+
+test('standalone production health patch is read-only and independent from activation patch', () => {
+  const patch = readFileSync('infrastructure/konnectik-relay/0002a-read-only-health-standalone.patch', 'utf8');
+  assert.match(patch, /GET", "\/system\/resource"/);
+  assert.match(patch, /GET", "\/ip\/hotspot\/profile"/);
+  assert.match(patch, /RouterOS health timeout/);
+  assert.doesNotMatch(patch, /createNetworkOperations|hotspot\/add-user|hotspot\/remove-user/);
+  assert.match(patch, /configuration_applied: false/);
 });

@@ -20,10 +20,7 @@ export function useAccessPoints() {
   return useQuery({
     queryKey: ["access-points"],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from("access_points")
-        .select("id, provider_id, zone_label, location, latitude, longitude, ssid, propagation_radius_m, status, avg_rating")
-        .in("status", ["online", "offline", "maintenance"])
+      const { data, error } = await supabase.rpc("list_access_points_catalog")
       if (error) throw error
       return (data ?? []) as AccessPoint[]
     },

@@ -5,8 +5,18 @@ import { supabase } from "./client"
 async function invoke<T>(name: string, body: Record<string, unknown>): Promise<T> {
   const { data, error } = await supabase.functions.invoke<T>(name, { body })
   if (error) {
-    const message = (error as { message?: string }).message || `Edge function ${name} failed`
-    throw new Error(message)
+    const response = (error as { context?: Response }).context
+    if (response) {
+      try {
+        const payload = await response.clone().json() as { error?: string; code?: string }
+        const detailed = new Error(payload.error || `Edge function ${name} failed`) as Error & { code?: string }
+        detailed.code = payload.code
+        throw detailed
+      } catch (detailed) {
+        if (detailed instanceof Error && detailed.message !== "Unexpected end of JSON input") throw detailed
+      }
+    }
+    throw new Error((error as { message?: string }).message || `Edge function ${name} failed`)
   }
   if (!data) throw new Error(`Edge function ${name} returned no data`)
   return data
@@ -37,6 +47,7 @@ export interface ActivationLocation {
   latitude: number
   longitude: number
   accuracy_m: number
+  captured_at: string
 }
 export function startSegmentFn(
   bundle_id: string,
@@ -52,6 +63,7 @@ export function startSegmentFn(
     user_lat: location.latitude,
     user_lng: location.longitude,
     gps_accuracy_m: location.accuracy_m,
+    user_location_at: location.captured_at,
     activation_id,
   })
 }

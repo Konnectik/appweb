@@ -2,7 +2,8 @@
 // Expand later by running `supabase gen types typescript` against the project.
 
 // Aligned with actual Postgres enums (verified 2026-05-20).
-export type APStatus = "online" | "offline" | "maintenance"
+export type APStatus = "online" | "offline" | "maintenance" | "unknown"
+export type APAvailabilityStatus = APStatus
 export type SegmentStatus = "active" | "ended" | "expired" | "error"
 export type BundleStatus = "active" | "exhausted" | "expired"
 export type SessionType = "paid" | "gift"
@@ -44,6 +45,12 @@ export interface AccessPoint {
   propagation_radius_m: number | null
   status: APStatus
   avg_rating: number | null
+  availability_status: APAvailabilityStatus
+  availability_checked_at: string | null
+  availability_reason: string | null
+  router_api_ok: boolean | null
+  hotspot_ok: boolean | null
+  tunnel_last_seen: string | null
 }
 
 export interface Bundle {
@@ -130,7 +137,12 @@ export type Database = {
       notifications: { Row: AppNotification; Insert: Partial<AppNotification>; Update: Partial<AppNotification> }
     }
     Views: Record<string, never>
-    Functions: Record<string, never>
+    Functions: {
+      list_access_points_catalog: {
+        Args: Record<string, never>
+        Returns: AccessPoint[]
+      }
+    }
     Enums: Record<string, never>
   }
 }

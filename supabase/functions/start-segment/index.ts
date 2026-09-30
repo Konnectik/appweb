@@ -1,4 +1,6 @@
+// @ts-nocheck -- Deno Edge Function; checked by the Supabase toolchain.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
+import { checkAvailability, checkProximity } from '../_shared/ap-eligibility.mjs';
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type'
@@ -8,32 +10,27 @@ function formatTimeLimit(minutes) {
   const m = Math.floor(minutes % 60);
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00`;
 }
-// Haversine — distance in meters between two lat/lng points.
-function haversineMeters(lat1, lng1, lat2, lng2) {
-  const R = 6371000; // Earth radius in meters
-  const toRad = (deg)=>deg * Math.PI / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLng = toRad(lng2 - lng1);
-  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(a));
-}
-// Grace factor accounts for GPS accuracy & propagation overshoot at signal edge.
-const GPS_GRACE_METERS = 50;
-const GPS_GRACE_FACTOR = 1.3;
 async function callMikrotikRelay(action, payload) {
   const url = Deno.env.get('MIKROTIK_RELAY_URL');
   const apiKey = Deno.env.get('MIKROTIK_RELAY_API_KEY');
   if (!url || !apiKey) throw new Error('Mikrotik relay not configured');
-  const res = await fetch(`${url}/${action}`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-API-Key': apiKey
-    },
-    body: JSON.stringify(payload)
-  });
-  if (!res.ok) throw new Error(`Relay ${res.status}: ${await res.text()}`);
-  return res.json();
+  const controller = new AbortController();
+  const timer = setTimeout(()=>controller.abort(), 5000);
+  try {
+    const res = await fetch(`${url}/${action}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-API-Key': apiKey
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal
+    });
+    if (!res.ok) throw new Error(`Relay ${res.status}: ${await res.text()}`);
+    return res.json();
+  } finally {
+    clearTimeout(timer);
+  }
 }
 Deno.serve(async (req)=>{
   if (req.method === 'OPTIONS') {
@@ -73,7 +70,7 @@ Deno.serve(async (req)=>{
         }
       });
     }
-    const { bundle_id, ap_id, mac_address, ios_token, user_lat, user_lng, gps_accuracy_m, activation_id } = await req.json();
+    const { bundle_id, ap_id, mac_address, ios_token, user_lat, user_lng, gps_accuracy_m, user_location_at, activation_id } = await req.json();
     if (!bundle_id || typeof bundle_id !== 'string') {
       return new Response(JSON.stringify({
         error: 'bundle_id is required'
@@ -102,18 +99,6 @@ Deno.serve(async (req)=>{
         headers: { ...corsHeaders, 'Content-Type': 'application/json' }
       });
     }
-    if (typeof user_lat !== 'number' || typeof user_lng !== 'number') {
-      return new Response(JSON.stringify({
-        error: 'Location required. Enable GPS to start a session.',
-        code: 'LOCATION_REQUIRED'
-      }), {
-        status: 400,
-        headers: {
-          ...corsHeaders,
-          'Content-Type': 'application/json'
-        }
-      });
-    }
     const adminClient = createClient(Deno.env.get('SUPABASE_URL'), Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'));
     const { data: priorActivation } = await adminClient.from('session_segments')
       .select('id, started_at, scheduled_end, mikrotik_user_name, network_status, network_attempts, status')
@@ -128,9 +113,11 @@ Deno.serve(async (req)=>{
         idempotent: true
       }), { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
     }
-    // 0. Verify the user is physically within the AP's propagation range.
-    // This is the primary anti-abuse gate before consuming any bundle minutes.
-    const { data: ap, error: apError } = await adminClient.from('access_points').select('id, zone_label, latitude, longitude, propagation_radius_m, status').eq('id', ap_id).single();
+    // 0. Verify authoritative availability and conservative GPS proximity before
+    // creating a segment or starting paid time. Client-supplied status is ignored.
+    const { data: ap, error: apError } = await adminClient.from('access_points').select(
+      'id, zone_label, latitude, longitude, propagation_radius_m, status, router_ip, tunnel_last_seen, availability_status, availability_checked_at, availability_reason, router_api_ok, hotspot_ok'
+    ).eq('id', ap_id).single();
     if (apError || !ap) {
       return new Response(JSON.stringify({
         error: 'Access point not found',
@@ -143,48 +130,39 @@ Deno.serve(async (req)=>{
         }
       });
     }
-    if (ap.status !== 'online') {
-      return new Response(JSON.stringify({
-        error: `Access point is ${ap.status}, cannot start session here.`,
-        code: 'AP_NOT_ONLINE',
-        ap_status: ap.status
-      }), {
-        status: 400,
-        headers: {
-          ...corsHeaders,
-          'Content-Type': 'application/json'
-        }
+    const availability = checkAvailability(ap);
+    if (!availability.ok) {
+      return new Response(JSON.stringify({ error: availability.message, code: availability.code,
+        availability_status: ap.availability_status ?? 'unknown',
+        last_checked_at: ap.availability_checked_at, reason: ap.availability_reason }), {
+        status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' }
       });
     }
-    if (typeof ap.latitude === 'number' && typeof ap.longitude === 'number' && ap.propagation_radius_m) {
-      const distance = haversineMeters(user_lat, user_lng, ap.latitude, ap.longitude);
-      const maxAllowed = ap.propagation_radius_m * GPS_GRACE_FACTOR + GPS_GRACE_METERS + (typeof gps_accuracy_m === 'number' ? gps_accuracy_m : 0);
-      console.log('[start-segment] proximity check', {
-        userId: user.id,
-        ap_id,
-        distance_m: Math.round(distance),
-        radius_m: ap.propagation_radius_m,
-        max_allowed_m: Math.round(maxAllowed),
-        gps_accuracy_m: gps_accuracy_m ?? null
+    const proximity = checkProximity(ap, {
+      latitude: user_lat, longitude: user_lng, accuracy_m: gps_accuracy_m, captured_at: user_location_at
+    });
+    if (!proximity.ok) {
+      return new Response(JSON.stringify({ error: proximity.message, ...proximity }), {
+        status: proximity.code === 'OUT_OF_RANGE' ? 403 : 422,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' }
       });
-      if (distance > maxAllowed) {
+    }
+    if (!ap.router_ip) {
+      return new Response(JSON.stringify({ error: 'Le réseau de cette K-Zone n’est pas configuré.', code: 'ROUTER_NOT_CONFIGURED' }), {
+        status: 503, headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+      });
+    }
+    try {
+      const liveHealth = await callMikrotikRelay('router/health', { router_ip: ap.router_ip });
+      if (liveHealth?.router_api_ok !== true || liveHealth?.hotspot_ok !== true) {
         return new Response(JSON.stringify({
-          error: `Vous êtes trop loin de ${ap.zone_label}. Rapprochez-vous du point d'accès.`,
-          code: 'OUT_OF_RANGE',
-          distance_m: Math.round(distance),
-          max_allowed_m: Math.round(maxAllowed)
-        }), {
-          status: 403,
-          headers: {
-            ...corsHeaders,
-            'Content-Type': 'application/json'
-          }
-        });
+          error: 'Le routeur ou son portail Wi-Fi ne répond pas correctement.', code: 'ROUTER_HEALTH_CHECK_FAILED'
+        }), { status: 503, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
       }
-    } else {
-      console.warn('[start-segment] AP has no coordinates or radius — proximity check skipped', {
-        ap_id
-      });
+    } catch (healthError) {
+      return new Response(JSON.stringify({
+        error: 'Impossible de vérifier le routeur pour le moment.', code: 'ROUTER_HEALTH_CHECK_FAILED'
+      }), { status: 503, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
     }
     // 1. Validate the bundle belongs to the user and is active
     const { data: bundle, error: bundleError } = await adminClient.from('user_bundles').select('id, user_id, plan_id, total_minutes, status, expires_at').eq('id', bundle_id).eq('user_id', user.id).single();
@@ -243,34 +221,7 @@ Deno.serve(async (req)=>{
         }
       });
     }
-    // 4. Validate access point if provided
-    let apRouterIp = null;
-    if (ap_id) {
-      const { data: ap, error: apError } = await adminClient.from('access_points').select('id, status, router_ip').eq('id', ap_id).single();
-      if (apError || !ap) {
-        return new Response(JSON.stringify({
-          error: 'Access point not found'
-        }), {
-          status: 404,
-          headers: {
-            ...corsHeaders,
-            'Content-Type': 'application/json'
-          }
-        });
-      }
-      if (ap.status !== 'online') {
-        return new Response(JSON.stringify({
-          error: `Access point is ${ap.status}`
-        }), {
-          status: 400,
-          headers: {
-            ...corsHeaders,
-            'Content-Type': 'application/json'
-          }
-        });
-      }
-      apRouterIp = ap.router_ip || null;
-    }
+    const apRouterIp = ap.router_ip;
     // 5. Compute scheduled end
     const now = new Date();
     const scheduledEnd = new Date(now.getTime() + remainingMinutes * 60000);

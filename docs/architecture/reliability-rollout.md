@@ -109,3 +109,21 @@ minutes for an `error` segment.
 The local tests establish database atomicity and simulated RouterOS behavior. They do
 not establish Netwallet callback authenticity, actual captive-portal login, RADIUS,
 or end-to-end Internet reachability. Those remain blocking staging/contract checks.
+
+## Execution log — 2026-09-30
+
+| Lot | Before | After | Evidence / state |
+|---|---|---|---|
+| Versioning | Git `77ab809` plus local changes | local commit `3aabf22` | No push: `main` may be connected to an unidentified Netlify production site |
+| Backup | none recorded for this run | pre/post SQL dumps in `/private/tmp` with SHA-256 | Both dumps restored locally; production data must not enter Git |
+| Financial schema | remote migration `20260929213430` | remote migration `20260930000100` | 0 duplicate aggregator refs, negative balances, ledger mismatches or orphan wallet users; 17 transactions, 5 rights, 2 segments retained |
+| Edge callers | initiate v22, webhook v18, purchase v17 | unchanged | Previous bundles downloaded to `/private/tmp/konnectik-edge-before` for rollback |
+| PWA | Netlify version unknown | unchanged | Netlify CLI not authenticated and repository not linked locally |
+| Activation schema | absent | unchanged | `20260930000200` deliberately not applied |
+| Relay | SHA-256 `c7f3828c…b774` | unchanged | Active systemd service; no test router gate |
+| Reconciler | absent | unchanged | Scheduler and real revocation gate not satisfied |
+
+Production catalogue observation: three APs are marked online/connected, while the
+VPS reports eleven WireGuard peers with zero handshake in the last five minutes
+(four stale, seven never). This discrepancy blocks removal of the demo-state freeze
+until heartbeat semantics and user-visible effects are validated.

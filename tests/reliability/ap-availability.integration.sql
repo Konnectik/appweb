@@ -65,3 +65,20 @@ select pg_temp.assert_true(
    where id::text like '20000000-%'),
   'catalog must include non-online APs'
 );
+
+-- A relay restart reports no in-memory handshake. The last persisted evidence
+-- must survive, while the AP remains non-online because live router checks fail.
+create temporary table saved_tunnel_evidence as
+select tunnel_last_seen from public.access_points
+where id = '20000000-0000-0000-0000-000000000001';
+select public.record_ap_health(
+  '20000000-0000-0000-0000-000000000001', null, false, false, null,
+  'No WireGuard handshake after relay restart', 'integration-test-restart'
+);
+select pg_temp.assert_true(
+  (select ap.tunnel_last_seen = saved.tunnel_last_seen
+     and ap.availability_status = 'offline'
+   from public.access_points ap cross join saved_tunnel_evidence saved
+   where ap.id = '20000000-0000-0000-0000-000000000001'),
+  'relay restart must preserve last evidence without leaving AP online'
+);

@@ -197,3 +197,26 @@ Repository and UI verification completed after the database/relay cutover:
   the bundle catalogue remained visible.
 - No backup scheduler was enabled: the 30-second VPS heartbeat is authoritative;
   a second writer is deferred until failover ownership and leases are specified.
+
+### Phase 1 AP recovery diagnosis — 2026-09-30
+
+`wg0` started at 09:30:10 UTC after the VPS reboot. UDP/51820 is listening and
+allowed by UFW, IPv4 forwarding is enabled, and all three database AP WireGuard
+identities match distinct configured peers and allowed tunnel addresses. However,
+the interface has received zero packets, the UFW allow rule has matched zero
+packets, and a passive 40-second observation saw no UDP traffic. All eleven peers
+therefore remain without a post-boot handshake; this does not prove that the
+routers are powered off.
+
+The sole pilot candidate with a configured RouterOS address has a remembered peer
+endpoint and historical RouterOS latency measurements, but the VPS sends without
+receiving a reply. Its provider account/contact exists; RouterOS credentials are
+not stored. Router-side or physical access is required to check power/WAN, the
+configured VPS endpoint and port, WireGuard public-key pairing, clock and
+persistent keepalive. The other two APs also need a RouterOS address before they
+can ever pass the API and Hotspot gates.
+
+Migration `20260930000500` preserves the last known handshake across relay
+restarts while keeping stale or missing evidence non-online. It was tested on the
+ephemeral snapshot and deployed alone; activation migration `000200` remains
+absent.

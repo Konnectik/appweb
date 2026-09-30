@@ -147,3 +147,25 @@ follow-up stores purchase and activation commands in `sessionStorage` before cal
 and removes them only after a known success. Clients on the immediately preceding
 bundle already send purchase idempotency keys, so the atomic purchase caller remains
 compatible during the transition.
+
+### Follow-up deployment — 2026-09-30
+
+| Component | Before | After | Production proof |
+|---|---|---|---|
+| PWA | commit `d8b587c` | commit `5e5da75` | Public chunk `0te7ta5-f3hy0.js` SHA-256 `a5f9c850…fc35` equals the local build byte-for-byte and contains both session-storage command keys |
+| `purchase-bundle` | Edge v17 | Edge v18 | Function ACTIVE; unauthenticated no-debit smoke request rejected with 401 |
+| `initiate-recharge` | Edge v22 | Edge v23 | Function ACTIVE; unauthenticated smoke request rejected with 401 |
+| `recharge-webhook` | Edge v18 | Edge v19 | Function ACTIVE; malformed empty callback rejected with 400 |
+
+The PWA host remains attributable to Apache/Phusion Passenger rather than Netlify
+from DNS and HTTP evidence. No Netlify deploy ID, build log, or native previous
+deployment was available; Git commits and exact reproducible bundle hashes are the
+verified deployment/rollback units. The public login path rejects invalid technical
+credentials correctly. Authenticated catalogue, GPS permission and no-debit purchase
+browser tests still require a designated technical test account.
+
+Supabase CLI 2.118.0 exposes deployment/version listing but no remote Edge log
+command. Runtime log inspection remains unverified without dashboard/log-API access.
+No official Netwallet sandbox callback event was available from the public docs or
+current credentials, so exactly-once production credit remains supported by the SQL
+concurrency tests but not yet proven with an authentic provider sandbox delivery.

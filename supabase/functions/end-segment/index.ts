@@ -13,16 +13,23 @@ async function callMikrotikRelay(action, payload) {
   const url = Deno.env.get('MIKROTIK_RELAY_URL');
   const apiKey = Deno.env.get('MIKROTIK_RELAY_API_KEY');
   if (!url || !apiKey) throw new Error('Mikrotik relay not configured');
-  const res = await fetch(`${url}/${action}`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-API-Key': apiKey
-    },
-    body: JSON.stringify(payload)
-  });
-  if (!res.ok) throw new Error(`Relay ${res.status}: ${await res.text()}`);
-  return res.json();
+  const controller = new AbortController();
+  const timer = setTimeout(()=>controller.abort(), 10_000);
+  try {
+    const res = await fetch(`${url}/${action}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-API-Key': apiKey
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal
+    });
+    if (!res.ok) throw new Error(`Relay ${res.status}: ${await res.text()}`);
+    return res.json();
+  } finally {
+    clearTimeout(timer);
+  }
 }
 Deno.serve(async (req)=>{
   if (req.method === 'OPTIONS') {
@@ -152,15 +159,20 @@ Deno.serve(async (req)=>{
       try {
         const { data: apData } = await adminClient.from('access_points').select('router_ip').eq('id', segment.ap_id).single();
         if (apData?.router_ip) {
-          await callMikrotikRelay('hotspot/remove-user', {
+          const revokeResult = await callMikrotikRelay('hotspot/remove-user', {
             operation_id: `revoke-${segment.id}`,
             router_ip: apData.router_ip,
             username: segment.mikrotik_user_name
           });
+          if (revokeResult?.status !== 'revoked' || revokeResult?.revoked !== true) {
+            throw new Error('Relay did not confirm RouterOS revocation read-back');
+          }
           await adminClient.from('session_segments').update({
             network_status: 'revoked', network_revoked_at: new Date().toISOString(),
             network_last_error: null, network_next_retry_at: null
           }).eq('id', segment.id);
+        } else {
+          throw new Error('access point has no router_ip');
         }
       } catch (relayErr) {
         console.error(`[end-segment] Relay revoke failed for segment ${segment.id}:`, relayErr.message);

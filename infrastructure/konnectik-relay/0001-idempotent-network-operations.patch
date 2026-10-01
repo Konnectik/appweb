@@ -1,9 +1,10 @@
 --- a/index.js
 +++ b/index.js
-@@ -6,6 +6,8 @@
+@@ -6,7 +6,9 @@
  import { promisify } from "util";
  import { createClient } from "@supabase/supabase-js";
  import WebSocket from "ws";
+ import { ensurePeer, parseWgDump, readPeerStatus } from "./peer-provisioning.mjs";
 +import { readFile, writeFile, rename } from "node:fs/promises";
 +import { createNetworkOperations } from "./operation-core.mjs";
 
@@ -13,7 +14,7 @@
  const RELAY_API_KEY = process.env.RELAY_API_KEY;
  const DEFAULT_USER = process.env.ROUTER_DEFAULT_USER || "admin";
  const DEFAULT_PASS = process.env.ROUTER_DEFAULT_PASSWORD || "";
-+const OPERATION_STORE_PATH = process.env.OPERATION_STORE_PATH || "/var/lib/konnectik-relay/operations.json";
++const OPERATION_STORE_PATH = process.env.OPERATION_STORE_PATH || "/opt/konnectik-relay/operations.json";
 +let storeQueue = Promise.resolve();
 +const operationStore = {
 +  async get(id) {

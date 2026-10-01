@@ -33,6 +33,16 @@ test("activation propagates GPS and a stable operation ID", async () => {
   assert.match(source, /activation_id/)
 })
 
+test("activation and revocation require authoritative relay read-back", async () => {
+  const start = await read("supabase/functions/start-segment/index.ts")
+  const end = await read("supabase/functions/end-segment/index.ts")
+  assert.match(start, /relayResult\?\.status !== 'applied'/)
+  assert.match(start, /network_status: 'verified'/)
+  assert.match(start, /priorActivation\.user_id !== user\.id/)
+  assert.match(end, /revokeResult\?\.status !== 'revoked'/)
+  assert.match(end, /access point has no router_ip/)
+})
+
 test("purchase and activation command IDs survive a page refresh", async () => {
   const source = await read("hooks/use-app-state.ts")
   assert.match(source, /sessionStorage\.getItem\(storageKey\)/)

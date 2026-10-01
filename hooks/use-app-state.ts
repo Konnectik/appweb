@@ -76,6 +76,18 @@ function durationToMinutes(d: number, unit: string | null): number {
   return d
 }
 
+const AP_HEALTH_FRESHNESS_MS = 180_000
+
+function effectiveAPStatus(ap: DbAP): UiAP["status"] {
+  if (ap.availability_status === "maintenance" || ap.status === "maintenance") return "maintenance"
+  if (!ap.availability_checked_at) return "unknown"
+  const checkedAt = Date.parse(ap.availability_checked_at)
+  if (!Number.isFinite(checkedAt)) return "unknown"
+  const age = Date.now() - checkedAt
+  if (age < -5_000 || age > AP_HEALTH_FRESHNESS_MS) return "unknown"
+  return (ap.availability_status as UiAP["status"]) || "unknown"
+}
+
 function mapAP(ap: DbAP): UiAP {
   return {
     id: ap.id,
@@ -83,7 +95,7 @@ function mapAP(ap: DbAP): UiAP {
     location: ap.location || "",
     provider_id: ap.provider_id,
     provider_name: "",
-    status: (ap.availability_status as UiAP["status"]) || "unknown",
+    status: effectiveAPStatus(ap),
     zone_label: ap.zone_label || "K-Zone",
     lat: ap.latitude ?? 0,
     lng: ap.longitude ?? 0,

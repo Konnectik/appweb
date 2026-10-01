@@ -19,7 +19,7 @@ export function createNetworkOperations({ routerCall, store }) {
       const existing = await routerCall(router_ip, 'GET', `/ip/hotspot/user?name=${encodeURIComponent(username)}`);
       if (!Array.isArray(existing) || existing.length === 0) {
         await routerCall(router_ip, 'PUT', '/ip/hotspot/user', {
-          name: username, password: username, profile: 'konnectik-users',
+          name: username, password: username, profile: 'default',
           'limit-uptime': time_limit, ...(mac_address ? { 'mac-address': mac_address } : {})
         });
       }

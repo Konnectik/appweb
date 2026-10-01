@@ -62,3 +62,10 @@ test('client AP status cannot bypass server-side access_points lookup', async ()
   assert.match(source, /from\('access_points'\)\.select/);
   assert.doesNotMatch(source, /client_ap_status|availability_status\s*}\s*=\s*await req\.json/);
 });
+
+test('PWA degrades stale availability evidence to unknown', async () => {
+  const source = await readFile(new URL('../../hooks/use-app-state.ts', import.meta.url), 'utf8');
+  assert.match(source, /AP_HEALTH_FRESHNESS_MS = 180_000/);
+  assert.match(source, /age > AP_HEALTH_FRESHNESS_MS/);
+  assert.match(source, /status: effectiveAPStatus\(ap\)/);
+});

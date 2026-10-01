@@ -101,8 +101,13 @@ Deno.serve(async (req)=>{
     }
     const adminClient = createClient(Deno.env.get('SUPABASE_URL'), Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'));
     const { data: priorActivation } = await adminClient.from('session_segments')
-      .select('id, started_at, scheduled_end, mikrotik_user_name, network_status, network_attempts, status')
+      .select('id, user_id, bundle_id, started_at, scheduled_end, mikrotik_user_name, network_status, network_attempts, status')
       .eq('activation_id', activation_id).maybeSingle();
+    if (priorActivation && (priorActivation.user_id !== user.id || priorActivation.bundle_id !== bundle_id)) {
+      return new Response(JSON.stringify({ error: 'activation_id belongs to another command' }), {
+        status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+      });
+    }
     if (priorActivation && ['applied', 'verified'].includes(priorActivation.network_status)) {
       return new Response(JSON.stringify({
         segment_id: priorActivation.id,
@@ -245,17 +250,20 @@ Deno.serve(async (req)=>{
     // 7. Authorize user on Mikrotik router via VPS relay
     if (ap_id && apRouterIp) {
       try {
-        await callMikrotikRelay('hotspot/add-user', {
+        const relayResult = await callMikrotikRelay('hotspot/add-user', {
           operation_id: activation_id,
           router_ip: apRouterIp,
           username: segment.mikrotik_user_name,
           time_limit: formatTimeLimit(remainingMinutes),
           mac_address: mac_address || null
         });
+        if (relayResult?.status !== 'applied' || relayResult?.configuration_applied !== true) {
+          throw new Error('Relay did not confirm RouterOS read-back');
+        }
         await adminClient.from('session_segments').update({
           status: 'active', started_at: now.toISOString(), scheduled_end: scheduledEnd.toISOString(), ended_at: null,
-          network_status: 'applied',
-          network_user_id: segment.mikrotik_user_name,
+          network_status: 'verified',
+          network_user_id: relayResult.network_user_id || segment.mikrotik_user_name,
           network_applied_at: new Date().toISOString(),
           network_last_error: null, network_next_retry_at: null,
           network_attempts: (priorActivation?.network_attempts || 0) + 1
@@ -298,7 +306,7 @@ Deno.serve(async (req)=>{
       remaining_minutes: remainingMinutes,
       mikrotik_user_name: segment.mikrotik_user_name,
       activation_id,
-      network_status: apRouterIp ? 'applied' : 'not_requested',
+      network_status: apRouterIp ? 'verified' : 'not_requested',
       internet_access_confirmed: false,
       message: 'Session started successfully'
     }), {

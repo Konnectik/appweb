@@ -1,0 +1,12 @@
+[Unit]
+Description=Run Konnectik network reconciliation every minute
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+AccuracySec=5s
+Persistent=true
+Unit=konnectik-reconcile.service
+
+[Install]
+WantedBy=timers.target

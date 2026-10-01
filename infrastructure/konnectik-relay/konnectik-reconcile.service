@@ -1,0 +1,11 @@
+[Unit]
+Description=Konnectik network expiry and revocation reconciliation
+After=network-online.target konnectik-relay.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/opt/konnectik-relay/run-reconcile.sh
+TimeoutStartSec=40
+Nice=10

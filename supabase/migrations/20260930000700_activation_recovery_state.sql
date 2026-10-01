@@ -34,6 +34,10 @@ end $$;
 create unique index if not exists one_active_segment_per_bundle
   on public.session_segments (bundle_id) where status = 'active';
 
+create unique index if not exists one_open_network_segment_per_bundle
+  on public.session_segments (bundle_id)
+  where status = 'active' or network_status in ('pending', 'retryable_error', 'applied', 'verified');
+
 create index if not exists session_segments_network_retry_idx
   on public.session_segments (network_status, network_next_retry_at)
   where network_status in ('retryable_error', 'revocation_pending', 'revocation_error');
@@ -67,7 +71,9 @@ begin
       'network_status', v_segment.network_status, 'network_username', v_segment.mikrotik_user_name);
   end if;
   select * into v_segment from public.session_segments
-    where bundle_id = p_bundle_id and status = 'active' limit 1;
+    where bundle_id = p_bundle_id
+      and (status = 'active' or network_status in ('pending', 'retryable_error', 'applied', 'verified'))
+    order by started_at desc limit 1;
   if found then
     return jsonb_build_object('outcome', 'active_conflict', 'segment_id', v_segment.id);
   end if;

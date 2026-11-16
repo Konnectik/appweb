@@ -48,6 +48,8 @@ interface MapScreenProps {
   hasResumableBundle?: boolean
   resumableBundleMinutes?: number
   activeAPId?: string | null
+  selectedAPId?: string | null
+  onMapInteraction?: () => void
 }
 
 export function MapScreen({
@@ -57,6 +59,8 @@ export function MapScreen({
   hasResumableBundle,
   resumableBundleMinutes,
   activeAPId,
+  selectedAPId,
+  onMapInteraction,
 }: MapScreenProps) {
   const [userLocation, setUserLocation] = useState<UserLocation | null>(null)
   const [recenterTick, setRecenterTick] = useState(0)
@@ -135,6 +139,8 @@ export function MapScreen({
         onAPSelect={handleSelect}
         onAPAccess={handleAccess}
         recenterTrigger={recenterTick}
+        detailOpen={!!selectedAPId}
+        onMapInteraction={onMapInteraction}
       />
 
       {/* Resumable bundle banner */}

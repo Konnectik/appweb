@@ -238,6 +238,8 @@ export default function KonnectikApp() {
             hasResumableBundle={!!state.activeBundle && state.remainingMinutes > 0 && !state.activeSegment}
             resumableBundleMinutes={state.remainingMinutes}
             activeAPId={state.activeSegment?.ap_id}
+            selectedAPId={state.selectedAP?.id}
+            onMapInteraction={() => state.setSelectedAP(null)}
           />
         )}
 

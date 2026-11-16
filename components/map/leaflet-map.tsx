@@ -1,7 +1,7 @@
 "use client"
 
-import { useEffect, useMemo } from "react"
-import { MapContainer, TileLayer, Marker, Popup, Circle, useMap } from "react-leaflet"
+import { Fragment, useEffect, useMemo } from "react"
+import { MapContainer, TileLayer, Marker, Popup, Circle, useMap, useMapEvents } from "react-leaflet"
 import L from "leaflet"
 import type { AccessPoint } from "@/lib/supabase/types"
 
@@ -60,6 +60,32 @@ function FlyToOnChange({ center }: { center: [number, number] | null }) {
   return null
 }
 
+function MapInteractionRecovery({
+  detailOpen,
+  onMapInteraction,
+}: {
+  detailOpen: boolean
+  onMapInteraction?: () => void
+}) {
+  const map = useMapEvents({
+    dragstart: () => onMapInteraction?.(),
+    zoomstart: () => onMapInteraction?.(),
+  })
+
+  useEffect(() => {
+    if (detailOpen) return
+    const frame = window.requestAnimationFrame(() => {
+      map.dragging.enable()
+      map.touchZoom.enable()
+      map.scrollWheelZoom.enable()
+      map.invalidateSize({ pan: false })
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [detailOpen, map])
+
+  return null
+}
+
 // --- Main component --------------------------------------------------
 
 interface LeafletMapProps {
@@ -69,6 +95,8 @@ interface LeafletMapProps {
   onAPSelect: (ap: AccessPoint) => void
   onAPAccess?: (ap: AccessPoint) => void
   recenterTrigger?: number
+  detailOpen?: boolean
+  onMapInteraction?: () => void
 }
 
 export default function LeafletMap({
@@ -78,6 +106,8 @@ export default function LeafletMap({
   onAPSelect,
   onAPAccess,
   recenterTrigger,
+  detailOpen = false,
+  onMapInteraction,
 }: LeafletMapProps) {
   // Default center: Yaoundé (Cameroon) — adjust as needed.
   const DEFAULT_CENTER: [number, number] = [3.848, 11.502]
@@ -118,7 +148,7 @@ export default function LeafletMap({
               : ICON_ONLINE()
           const pos: [number, number] = [ap.latitude as number, ap.longitude as number]
           return (
-            <div key={ap.id}>
+            <Fragment key={ap.id}>
               {/* Real coverage (geographic) — uses the actual propagation radius */}
               <Circle
                 center={pos}
@@ -159,6 +189,7 @@ export default function LeafletMap({
                       type="button"
                       onClick={(e) => {
                         e.preventDefault()
+                        e.stopPropagation()
                         onAPAccess?.(ap)
                       }}
                       disabled={ap.status !== "online"}
@@ -180,11 +211,12 @@ export default function LeafletMap({
                   </div>
                 </Popup>
               </Marker>
-            </div>
+            </Fragment>
           )
         })}
 
         <FlyToOnChange center={flyTarget} />
+        <MapInteractionRecovery detailOpen={detailOpen} onMapInteraction={onMapInteraction} />
       </MapContainer>
     </>
   )

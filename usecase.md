@@ -460,3 +460,31 @@ et si l’échec reste visible jusqu’à réconciliation ou intervention humain
 - Tests : `tests/reliability/`, `tests/sql/`.
 - Journal détaillé de déploiement :
   `docs/architecture/reliability-rollout.md`.
+
+## 20. Contrôle de production du 17 novembre 2026
+
+- PWA : carte, popup, portefeuille, sessions, notifications, profil,
+  parrainage, cartes cadeaux, paramètres et aide chargés sans erreur avec le
+  compte technique. Un rechargement authentifié reste directement sur la carte
+  et n’affiche plus transitoirement la complétion du profil.
+- Carte : quatre marqueurs sont servis. Ouvrir un marqueur affiche seulement le
+  popup Leaflet et ne déclenche plus simultanément la grande fiche AP.
+- Dashboard : build Vite, garde-fou Edge, huit tests et serveur Node local
+  réussis. La production renvoie toutefois HTTP 500 Passenger après le
+  déploiement Hodi du commit `a1a6d69`; la première ligne complète du
+  `MODULE_NOT_FOUND` manque encore pour identifier le fichier recherché.
+- Base/VPS : quatre AP en base correspondent à quatre peers exacts parmi douze
+  peers VPS. Aucun des douze peers n’a de handshake observé. Les quatre AP sont
+  `unknown`/`disconnected` avec la raison `No WireGuard handshake`.
+- Provisionnement : trois AP restent à `configuration_prepared` malgré leur peer
+  exact ; un est à `peer_applied_on_vps`. Trois n’ont pas de `router_ip`.
+  `reconcile-router-provisioning` existe localement mais n’est ni déployé ni
+  planifié ; sa variable `ROUTER_PROVISIONING_CRON_TOKEN` n’est pas configurée.
+- Le script remis au MikroTik configure WireGuard et l’accès RouterOS depuis le
+  tunnel. Il ne configure pas le WAN, DHCP, DNS/NAT, SSID, Hotspot ou portail
+  captif d’un routeur vierge. Ces prérequis doivent donc être contrôlés avant de
+  présenter l’AP comme opérationnel.
+- Le profil de débit choisi dans le dashboard n’est pas transmis à
+  `hotspot/add-user`; le relais utilise encore le profil RouterOS `default`.
+  Cette divergence doit être résolue et testée sur CHR avant d’annoncer le débit
+  sélectionné.

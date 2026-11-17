@@ -3,7 +3,7 @@ Description=Run Konnectik router provisioning reconciliation every minute
 
 [Timer]
 OnBootSec=90s
-OnUnitActiveSec=60s
+OnUnitActiveSec=5min
 AccuracySec=10s
 Persistent=true
 Unit=konnectik-router-provisioning-reconcile.service

@@ -18,11 +18,14 @@ import { BundlesScreen } from "@/components/screens/bundles-screen"
 import { UsageScreen } from "@/components/screens/usage-screen"
 import { GiftCardsScreen } from "@/components/screens/gift-cards-screen"
 import { CompleteProfileScreen } from "@/components/screens/complete-profile-screen"
+import { HelpScreen } from "@/components/screens/help-screen"
 import { APDetailSheet } from "@/components/ap-detail-sheet"
 import { RechargeSheet } from "@/components/recharge-sheet"
 import { RechargeProgressModal } from "@/components/recharge-progress-modal"
 import { PurchaseConfirmSheet } from "@/components/purchase-confirm-sheet"
 import { useAppState } from "@/hooks/use-app-state"
+import { supabase } from "@/lib/supabase/client"
+import { toast } from "sonner"
 
 export default function KonnectikApp() {
   const state = useAppState()
@@ -41,7 +44,17 @@ export default function KonnectikApp() {
             onLogin={(email, password) => state.login(email, password)}
             onGoogleLogin={() => state.loginWithGoogle()}
             onRegister={() => state.setAuthScreen("register")}
-            onForgotPassword={() => {}}
+            onForgotPassword={async (email) => {
+              if (!email.trim()) {
+                toast.error("Saisissez d’abord votre adresse email.")
+                return
+              }
+              const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+                redirectTo: `${window.location.origin}/`,
+              })
+              if (error) toast.error("Échec de la demande", { description: error.message })
+              else toast.success("Email de réinitialisation envoyé.")
+            }}
             busy={state.authBusy}
             error={state.authError}
           />
@@ -197,6 +210,14 @@ export default function KonnectikApp() {
     )
   }
 
+  if (state.currentScreen === "help") {
+    return (
+      <MobileShell>
+        <HelpScreen onBack={() => state.setCurrentScreen("main")} />
+      </MobileShell>
+    )
+  }
+
   // Rewards screen
   if (state.currentScreen === "rewards") {
     return (
@@ -207,8 +228,16 @@ export default function KonnectikApp() {
           friendsSignedUp={state.referralStats.friends_signed_up}
           friendsPurchased={state.referralStats.friends_purchased}
           giftMinutes={state.referralStats.gift_minutes_remaining}
-          onShare={() => {}}
-          onCopyCode={() => {}}
+          onShare={() => {
+            const text = `Rejoins Konnectik avec mon code ${state.user?.referral_code || ""}`
+            window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener,noreferrer")
+          }}
+          onCopyCode={async () => {
+            const code = state.user?.referral_code || ""
+            if (!code) return toast.error("Aucun code de parrainage disponible.")
+            await navigator.clipboard.writeText(code)
+            toast.success("Code copié.")
+          }}
         />
       </MobileShell>
     )

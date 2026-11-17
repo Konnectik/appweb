@@ -59,3 +59,13 @@ test("initial authentication waits for the profile before leaving the splash scr
   assert.match(source, /event === "INITIAL_SESSION"/)
   assert.doesNotMatch(source, /if \(data\.session\?\.user\) loadProfile/)
 })
+
+test("help, password reset and referral actions are wired to real handlers", async () => {
+  const page = await read("app/page.tsx")
+  assert.match(page, /currentScreen === "help"/)
+  assert.match(page, /resetPasswordForEmail/)
+  assert.match(page, /navigator\.clipboard\.writeText/)
+  assert.match(page, /https:\/\/wa\.me\/\?text=/)
+  assert.doesNotMatch(page, /onForgotPassword=\{\(\) => \{\}\}/)
+  assert.doesNotMatch(page, /onShare=\{\(\) => \{\}\}/)
+})

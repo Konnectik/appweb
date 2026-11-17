@@ -12,7 +12,7 @@ interface LoginScreenProps {
   onLogin: (email: string, password: string) => void
   onGoogleLogin: () => void
   onRegister: () => void
-  onForgotPassword: () => void
+  onForgotPassword: (email: string) => void
   busy?: boolean
   error?: string | null
 }
@@ -86,7 +86,7 @@ export function LoginScreen({ onLogin, onGoogleLogin, onRegister, onForgotPasswo
           <div className="flex justify-end">
             <button
               type="button"
-              onClick={onForgotPassword}
+              onClick={() => onForgotPassword(email)}
               className="text-sm text-primary font-medium hover:underline"
             >
               Forgot password?

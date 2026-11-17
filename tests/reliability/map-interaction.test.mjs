@@ -20,3 +20,13 @@ test("closing AP detail restores Leaflet controls and layout", async () => {
   assert.match(leaflet, /<Fragment key=\{ap\.id\}>/)
   assert.doesNotMatch(leaflet, /<div key=\{ap\.id\}>/)
 })
+
+test("opening a marker popup does not also cover the map with the AP detail sheet", async () => {
+  const leaflet = await read("components/map/leaflet-map.tsx")
+  assert.doesNotMatch(
+    leaflet,
+    /eventHandlers=\{\{\s*click:\s*\(\)\s*=>\s*onAPSelect\(ap\)\s*\}\}/,
+  )
+  assert.match(leaflet, /<Popup>/)
+  assert.match(leaflet, /onAPAccess\?\.\(ap\)/)
+})

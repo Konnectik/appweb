@@ -176,7 +176,6 @@ export default function LeafletMap({
               <Marker
                 position={pos}
                 icon={icon}
-                eventHandlers={{ click: () => onAPSelect(ap) }}
               >
                 <Popup>
                   <div style={{ minWidth: 200, padding: "4px 0" }}>

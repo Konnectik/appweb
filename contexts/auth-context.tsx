@@ -43,21 +43,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
-      setSession(data.session)
-      if (data.session?.user) loadProfile(data.session.user.id)
-      setLoading(false)
-    })
+    let active = true
 
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, newSession) => {
+    const hydrateSession = async (newSession: Session | null) => {
+      if (!active) return
+      setLoading(true)
       setSession(newSession)
       if (newSession?.user) {
-        loadProfile(newSession.user.id)
+        await loadProfile(newSession.user.id)
       } else {
         setProfile(null)
       }
+      if (active) setLoading(false)
+    }
+
+    supabase.auth.getSession().then(({ data }) => hydrateSession(data.session))
+
+    const { data: sub } = supabase.auth.onAuthStateChange((event, newSession) => {
+      // getSession above owns initial hydration. Waiting for the profile there
+      // prevents the completion form flashing between session and profile reads.
+      if (event === "INITIAL_SESSION") return
+      window.setTimeout(() => void hydrateSession(newSession), 0)
     })
-    return () => sub.subscription.unsubscribe()
+    return () => {
+      active = false
+      sub.subscription.unsubscribe()
+    }
   }, [loadProfile])
 
   // Realtime subscription on the current user's profile row so the wallet

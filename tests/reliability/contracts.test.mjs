@@ -51,3 +51,11 @@ test("purchase and activation command IDs survive a page refresh", async () => {
   assert.ok(source.indexOf("sessionStorage.setItem") < source.indexOf("purchaseBundleFn(plan.id"))
   assert.ok(source.indexOf("sessionStorage.setItem") < source.indexOf("startSegmentFn(bundleId"))
 })
+
+test("initial authentication waits for the profile before leaving the splash screen", async () => {
+  const source = await read("contexts/auth-context.tsx")
+  assert.match(source, /await loadProfile\(newSession\.user\.id\)/)
+  assert.match(source, /if \(active\) setLoading\(false\)/)
+  assert.match(source, /event === "INITIAL_SESSION"/)
+  assert.doesNotMatch(source, /if \(data\.session\?\.user\) loadProfile/)
+})

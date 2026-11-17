@@ -1,0 +1,16 @@
+[Unit]
+Description=Reconcile Konnectik router provisioning state
+After=network-online.target konnectik-relay.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/opt/konnectik-relay/.env
+EnvironmentFile=/etc/konnectik-router-provisioning-reconcile.env
+ExecStart=/opt/konnectik-relay/run-router-provisioning-reconcile.sh
+User=root
+Group=root
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true

@@ -31,7 +31,7 @@ async function relay(path, method = 'GET', body) {
 
 Deno.serve(async (req) => {
   const expected = Deno.env.get('ROUTER_PROVISIONING_CRON_TOKEN');
-  if (!expected || req.headers.get('Authorization') !== `Bearer ${expected}`) {
+  if (!expected || req.headers.get('X-Router-Provisioning-Key') !== expected) {
     return json(401, { error: 'unauthorized' });
   }
   const admin = createClient(Deno.env.get('SUPABASE_URL'), Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'));

@@ -30,5 +30,7 @@ test('reconciler is non-destructive and repairs only new authoritative operation
   assert.match(reconcile, /op\?\.encryption_version === 'aes-gcm-v1'/);
   assert.match(reconcile, /peer_missing_authority_ambiguous/);
   assert.match(reconcile, /vps_peer_without_access_point/);
+  assert.match(reconcile, /X-Router-Provisioning-Key/);
+  assert.doesNotMatch(reconcile, /Authorization.*ROUTER_PROVISIONING_CRON_TOKEN/);
 });
 

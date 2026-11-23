@@ -59,27 +59,22 @@ Deployment order:
 2. Apply migration `20261123000100_router_credentials_and_intervention_resolution.sql`.
 3. On the VPS: back up `index.js`, copy `router-auth.mjs` next to it, then
    `patch --dry-run index.js < 0005-per-ap-router-credentials.patch` and apply.
-4. Manual edit of `mikrotikCall` (its body is not versioned here): resolve the
-   credentials for the router being called and use them instead of the
-   constants, and drop the cache on 401 so a rotation is picked up at once:
-
-   ```js
-   // first line of mikrotikCall, <ip> = its router address parameter
-   const auth = await routerAuth.resolve(<ip>);
-   // wherever the Basic header is built:
-   //   `${DEFAULT_USER}:${DEFAULT_PASS}`  ->  `${auth.username}:${auth.password}`
-   // just before the existing `throw new Error(\`Mikrotik ${method} ${path} → ...`)`:
-   if (res.status === 401) routerAuth.invalidate(<ip>);
-   ```
-
-   Afterwards `grep -n "DEFAULT_USER\|DEFAULT_PASS" index.js` must show them only
-   in their declarations and in the `createRouterAuthResolver` defaults.
-5. `node --check index.js && systemctl restart konnectik-relay`, then check
-   `journalctl -u konnectik-relay -n 50` (no `[router-auth]` warning).
+   The patch was generated against the live relay (SHA-256 `06edbf0e…068c`,
+   which already includes `0001`). It makes `mikrotikCall` resolve credentials
+   per router and drops the cache on 401, so every RouterOS call (health,
+   heartbeat, add/remove-user) is covered.
+4. `grep -n "DEFAULT_USER\|DEFAULT_PASS" index.js` must show them only in their
+   declarations and in the `createRouterAuthResolver` defaults.
+5. `node --check` (on a `.js`-named copy: ESM rejects other extensions), then
+   `systemctl restart konnectik-relay` and check `journalctl -u konnectik-relay`
+   shows no `[router-auth]` warning.
 6. Deploy `provision-router` and `reconcile-router-provisioning`.
 7. For each existing router: dashboard → AP → *Issue router API credentials*,
    paste the block in the router terminal. The next heartbeat must report
    `router_api_ok=true`.
+
+Deployed 2026-11-23; backups `index.js.bak-20261123-router-auth` and
+`.env.bak-20261123-router-auth`.
 
 Rollback: restore the `index.js` backup and restart. The legacy pair still works
 for routers that have it; rows in `router_credentials` are inert without `0005`.

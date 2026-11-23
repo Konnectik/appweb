@@ -45,3 +45,23 @@ test('remaining minutes in the app follow the start-segment rule', async () => {
   const startSegment = readFileSync(new URL('../../supabase/functions/start-segment/index.ts', import.meta.url), 'utf8');
   assert.match(startSegment, /select\('time_used_minutes'\)\.eq\('bundle_id', bundle_id\)/);
 });
+
+test('disconnect replies before revoking the Wi-Fi access that carries the reply', () => {
+  const endSegment = readFileSync(new URL('../../supabase/functions/end-segment/index.ts', import.meta.url), 'utf8');
+  const schedule = endSegment.indexOf('if (pendingRevocation) runAfterResponse(pendingRevocation());');
+  const reply = endSegment.indexOf("message: 'Session ended successfully'");
+  assert.ok(schedule > 0 && schedule < reply, 'revocation is scheduled, not awaited, before the reply');
+  assert.match(endSegment, /runtime\.waitUntil\(task\)/);
+  assert.match(endSegment, /setTimeout\(resolve, REVOCATION_HEAD_START_MS\)/);
+  // Durable fallback: the closed row stays claimable by reconcile-network.
+  assert.match(endSegment, /network_status: segment\.mikrotik_user_name \? 'revocation_pending'/);
+  // The error path must not leave the access open either.
+  assert.equal(endSegment.split('runAfterResponse(pendingRevocation())').length - 1, 2);
+});
+
+test('a lost reply is retried instead of crashing on a missing Response', () => {
+  const wrapper = readFileSync(new URL('../../lib/supabase/edge-functions.ts', import.meta.url), 'utf8');
+  assert.match(wrapper, /error instanceof FunctionsFetchError\) throw new NetworkUnreachableError/);
+  assert.match(wrapper, /typeof response\.clone === "function"/);
+  assert.match(appState, /e instanceof NetworkUnreachableError && attempt < retryDelaysMs\.length/);
+});

@@ -31,7 +31,21 @@ async function callMikrotikRelay(action, payload) {
     clearTimeout(timer);
   }
 }
+// Revoking the Hotspot account kicks the phone off the K-Zone Wi-Fi. When the
+// request itself travels over that Wi-Fi, revoking before replying cuts the
+// connection carrying the response: the session is closed but the app sees a
+// network failure. Revocation therefore runs after the response, with a short
+// head start for the reply. It stays durable: the row is already marked
+// revocation_pending and reconcile-network retries it if this task fails.
+const REVOCATION_HEAD_START_MS = 1500;
+function runAfterResponse(task) {
+  const runtime = globalThis.EdgeRuntime;
+  if (runtime?.waitUntil) runtime.waitUntil(task);
+  else task.catch(()=>{});
+}
+
 Deno.serve(async (req)=>{
+  let pendingRevocation = null;
   if (req.method === 'OPTIONS') {
     return new Response(null, {
       headers: corsHeaders
@@ -130,7 +144,9 @@ Deno.serve(async (req)=>{
       ended_at: now.toISOString(),
       time_used_minutes: timeUsedMinutes,
       network_status: segment.mikrotik_user_name ? 'revocation_pending' : 'not_requested',
-      network_next_retry_at: segment.mikrotik_user_name ? now.toISOString() : null
+      // Leave the first attempt to this request (after its response); the
+      // reconciler only takes over if that attempt did not finish.
+      network_next_retry_at: segment.mikrotik_user_name ? new Date(now.getTime() + 60_000).toISOString() : null
     }).eq('id', segment_id).eq('status', 'active').select('id, time_used_minutes');
     if (updateError) throw updateError;
     if (!claimed || claimed.length === 0) {
@@ -154,8 +170,9 @@ Deno.serve(async (req)=>{
       });
     }
     // 4. DB closure and network revocation are tracked separately so a worker
-    // can retry an ambiguous or failed revocation.
-    if (segment.ap_id && segment.mikrotik_user_name) {
+    // can retry an ambiguous or failed revocation. Scheduled after the response.
+    if (segment.ap_id && segment.mikrotik_user_name) pendingRevocation = async ()=>{
+      await new Promise((resolve)=>setTimeout(resolve, REVOCATION_HEAD_START_MS));
       try {
         const { data: apData } = await adminClient.from('access_points').select('router_ip').eq('id', segment.ap_id).single();
         if (apData?.router_ip) {
@@ -181,7 +198,7 @@ Deno.serve(async (req)=>{
           network_next_retry_at: new Date(Date.now() + 60_000).toISOString()
         }).eq('id', segment.id);
       }
-    }
+    };
     // 5. Check if bundle is exhausted
     const { data: allSegments } = await adminClient.from('session_segments').select('time_used_minutes').eq('bundle_id', segment.bundle_id);
     const totalUsed = (allSegments || []).reduce((sum, s)=>sum + (s.time_used_minutes || 0), 0);
@@ -246,6 +263,7 @@ Deno.serve(async (req)=>{
         }
       }
     }
+    if (pendingRevocation) runAfterResponse(pendingRevocation());
     return new Response(JSON.stringify({
       segment_id: segment.id,
       time_used_minutes: timeUsedMinutes,
@@ -264,6 +282,8 @@ Deno.serve(async (req)=>{
       }
     });
   } catch (err) {
+    // The segment may already be closed; its network access must still go.
+    if (pendingRevocation) runAfterResponse(pendingRevocation());
     return new Response(JSON.stringify({
       error: err.message
     }), {

@@ -19,6 +19,7 @@ import {
   startSegmentFn,
   endSegmentFn,
   initiateRechargeFn,
+  NetworkUnreachableError,
 } from "@/lib/supabase/edge-functions"
 import type { ActivationLocation } from "@/lib/supabase/edge-functions"
 import type {
@@ -522,13 +523,32 @@ export function useAppState() {
 
   const endSession = useCallback(async (segmentId: string) => {
     setActionError(null)
-    try {
-      await endSegmentFn(segmentId)
-      toast.success("Session terminée")
-    } catch (e) {
-      failAction("Échec de l'arrêt de session", e)
+    // Disconnecting removes this phone's Wi-Fi access, so the reply can be lost
+    // while the phone falls back to mobile data. end-segment is idempotent
+    // (a closed segment answers already_ended), so retrying is safe.
+    const retryDelaysMs = [2_000, 4_000, 8_000]
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await endSegmentFn(segmentId)
+        toast.success("Session terminée")
+        await queryClient.invalidateQueries({ queryKey: ["session-segments"] })
+        return
+      } catch (e) {
+        if (e instanceof NetworkUnreachableError && attempt < retryDelaysMs.length) {
+          await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]))
+          continue
+        }
+        if (e instanceof NetworkUnreachableError) {
+          toast.info("Arrêt envoyé, confirmation en attente", {
+            description: "La connexion a été interrompue. L’état de la session se mettra à jour dès le retour du réseau.",
+          })
+          return
+        }
+        failAction("Échec de l'arrêt de session", e)
+        return
+      }
     }
-  }, [failAction])
+  }, [failAction, queryClient])
 
   const resumeSession = useCallback(async (ap: UiAP) => {
     if (!activeBundle) return

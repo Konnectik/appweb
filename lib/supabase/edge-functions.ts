@@ -1,12 +1,25 @@
 "use client"
 
+import { FunctionsFetchError, FunctionsHttpError } from "@supabase/supabase-js"
 import { supabase } from "./client"
+
+// The request never got an HTTP answer (connection lost, captive Wi-Fi...).
+// The server may still have processed it: callers decide whether to retry.
+export class NetworkUnreachableError extends Error {
+  code = "NETWORK_UNREACHABLE"
+  constructor(name: string) {
+    super(`Connexion perdue pendant l’appel à ${name}`)
+    this.name = "NetworkUnreachableError"
+  }
+}
 
 async function invoke<T>(name: string, body: Record<string, unknown>): Promise<T> {
   const { data, error } = await supabase.functions.invoke<T>(name, { body })
   if (error) {
-    const response = (error as { context?: Response }).context
-    if (response) {
+    if (error instanceof FunctionsFetchError) throw new NetworkUnreachableError(name)
+    // Only an HTTP error carries a Response; other errors carry e.g. a TypeError.
+    const response = error instanceof FunctionsHttpError ? (error.context as Response | undefined) : undefined
+    if (response && typeof response.clone === "function") {
       try {
         const payload = await response.clone().json() as { error?: string; code?: string }
         const detailed = new Error(payload.error || `Edge function ${name} failed`) as Error & { code?: string }

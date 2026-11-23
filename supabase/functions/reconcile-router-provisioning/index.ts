@@ -47,6 +47,10 @@ Deno.serve(async (req) => {
     const operations = operationResult.data || [];
     const assignments = assignmentResult.data || [];
     const interventions = [];
+    // Full key of every condition still true in this run. Sent once the whole
+    // pass has completed so that open interventions absent from it can be
+    // closed; an aborted run (503) closes nothing.
+    const observed = [];
     const repaired = [];
     const confirmed = [];
     const apById = new Map(aps.map((ap) => [ap.id, ap]));
@@ -59,9 +63,12 @@ Deno.serve(async (req) => {
         public_key_fingerprint: peer?.public_key ? await fingerprint(peer.public_key) : (ap?.wg_public_key ? await fingerprint(ap.wg_public_key) : null),
         reason, details, last_seen_at: new Date().toISOString(),
       };
-      await admin.from('router_provisioning_interventions').upsert(row, {
+      const { error: upsertError } = await admin.from('router_provisioning_interventions').upsert(row, {
         onConflict: 'ap_id,tunnel_ip,public_key_fingerprint,reason', ignoreDuplicates: false,
       });
+      if (upsertError) throw upsertError;
+      observed.push({ ap_id: row.ap_id, tunnel_ip: row.tunnel_ip,
+        public_key_fingerprint: row.public_key_fingerprint, reason });
       interventions.push({ ap_id: ap ? await fingerprint(ap.id) : null, reason, tunnel_ip: row.tunnel_ip });
     };
 
@@ -123,7 +130,13 @@ Deno.serve(async (req) => {
         await queue(null, 'unowned_ip_reservation', null, { tunnel_ip: assignment.ip });
       }
     }
-    return json(200, { confirmed, repaired, interventions });
+    const { data: syncRows, error: syncError } = await admin.rpc('sync_router_provisioning_interventions', {
+      p_observed: observed,
+    });
+    if (syncError) throw syncError;
+    const sync = syncRows?.[0] || { reopened: 0, resolved: 0 };
+    return json(200, { confirmed, repaired, interventions,
+      interventions_resolved: sync.resolved, interventions_reopened: sync.reopened });
   } catch (error) {
     return json(503, { error: error instanceof Error ? error.message : 'reconciliation failed' });
   }

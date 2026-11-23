@@ -1,5 +1,8 @@
 // @ts-nocheck -- Deno Edge Function; checked by the Supabase toolchain.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
+import {
+  buildRouterCredentialCommand, decryptRouterSecret, issueRouterCredential,
+} from '../_shared/router-credentials.mjs';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -9,7 +12,7 @@ const json = (status: number, body: Record<string, unknown>) => new Response(JSO
   status, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
 });
 
-function buildCommand(privateKey: string, vpsPublicKey: string, assignedIp: string) {
+function buildCommand(privateKey: string, vpsPublicKey: string, assignedIp: string, credentialCommand: string) {
   const relayHost = Deno.env.get('MIKROTIK_RELAY_WG_ENDPOINT') || 'relay.konnectik.cm';
   return `/interface wireguard add \\
   name="konnectik-vpn" \\
@@ -34,7 +37,9 @@ function buildCommand(privateKey: string, vpsPublicKey: string, assignedIp: stri
 /ip firewall filter add \\
   chain=input src-address=10.99.0.0/24 \\
   action=accept place-before=0 \\
-  comment="Allow Konnectik relay"`;
+  comment="Allow Konnectik relay"
+
+${credentialCommand}`;
 }
 
 async function callRelay(path: string, payload: Record<string, unknown>, timeoutMs = 8000) {
@@ -105,6 +110,26 @@ Deno.serve(async (req) => {
     const { data: isAdmin } = await admin.rpc('has_role', { _user_id: user.id, _role: 'admin' });
     if (!isAdmin && ap.providers?.user_id !== user.id) return json(403, { error: 'Forbidden' });
 
+    const credentialsKek = Deno.env.get('ROUTER_CREDENTIALS_KEK');
+
+    if (body?.action === 'rotate_router_credentials') {
+      // Explicit operator action: replaces the relay's RouterOS password for
+      // this AP. The command is the only place the clear password appears.
+      const issued = await issueRouterCredential(credentialsKek, apId);
+      const { data: rotated, error: rotateError } = await admin.rpc('rotate_router_credentials', {
+        p_ap_id: apId, p_username: issued.username,
+        p_password_ciphertext: issued.password_ciphertext, p_encryption_version: issued.encryption_version,
+      });
+      if (rotateError) throw rotateError;
+      return json(200, {
+        ap_id: apId, action: 'rotate_router_credentials',
+        router_credentials_generation: rotated?.generation ?? null,
+        command: buildRouterCredentialCommand({ username: issued.username, password: issued.password }),
+        command_delivery: 'delivered_once',
+      });
+    }
+    if (body?.action !== undefined) return json(400, { error: 'unsupported action' });
+
     const { data: preparedRows, error: prepareError } = await admin.rpc('prepare_router_provisioning', { p_ap_id: apId });
     if (prepareError) throw prepareError;
     let operation = preparedRows?.[0];
@@ -156,18 +181,38 @@ Deno.serve(async (req) => {
     });
     const vpsPublicKey = Deno.env.get('VPS_WG_PUBLIC_KEY');
     if (!vpsPublicKey) throw new Error('VPS_WG_PUBLIC_KEY not configured');
+    // RouterOS credentials travel in the same one-time command as the private
+    // key. They are ensured before the claim so a missing key or a storage
+    // error never burns the single delivery. An AP whose command was already
+    // delivered gets no implicit credential: the relay would start using a
+    // password its router does not have. Those use the explicit rotation.
+    let credentialCommand: string | null = null;
+    if (!operation.delivery_claimed_at) {
+      const issued = await issueRouterCredential(credentialsKek, apId);
+      const { data: stored, error: credentialError } = await admin.rpc('ensure_router_credentials', {
+        p_ap_id: apId, p_username: issued.username,
+        p_password_ciphertext: issued.password_ciphertext, p_encryption_version: issued.encryption_version,
+      });
+      if (credentialError) throw credentialError;
+      if (!stored?.password_ciphertext) throw new Error('router credentials were not stored');
+      credentialCommand = buildRouterCredentialCommand({
+        username: stored.username,
+        password: await decryptRouterSecret(stored.password_ciphertext, credentialsKek, apId),
+      });
+    }
     const { data: claimedCiphertext, error: claimError } = await admin.rpc('claim_router_private_key_delivery', {
       p_operation_id: operation.operation_id,
     });
     if (claimError) throw claimError;
-    const command = claimedCiphertext
-      ? buildCommand(await decryptPrivateKey(claimedCiphertext), vpsPublicKey, operation.tunnel_ip)
+    const command = claimedCiphertext && credentialCommand
+      ? buildCommand(await decryptPrivateKey(claimedCiphertext), vpsPublicKey, operation.tunnel_ip, credentialCommand)
       : undefined;
     return json(200, {
       operation_id: operation.operation_id, tunnel_ip: operation.tunnel_ip,
       state: resultingState, peer_confirmed: true,
       handshake_observed: Boolean(peer.handshake_observed), command,
       command_delivery: command ? 'delivered_once' : 'already_delivered',
+      router_credentials: command ? 'included' : 'use_rotation',
     });
   } catch (error) {
     return json(500, { error: error instanceof Error ? error.message : 'Unexpected error' });

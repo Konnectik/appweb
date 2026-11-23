@@ -149,7 +149,7 @@ Tous dans `../supabase/functions/`. Déployées via `npx supabase functions depl
 | `end-segment` | Termine segment, alloue provider_earnings_ledger, soft-fail Mikrotik `hotspot/remove-user` |
 | `initiate-recharge` | Token Netwallet → POST `/api/v1/global/collection/request-payment`. **Fixée** : net_xaf était le profit Konnectik au lieu du montant user. Normalise phone CM (237XXXXXXXXX) |
 | `recharge-webhook` | Reçoit callback Netwallet, vérifie SHA-256 hash, met à jour wallet_transactions + crédite profile. **Fixée** : `PENDING` mappé comme tx intermédiaire (pas `failed`) |
-| `provision-router` | Génère config WireGuard pour Mikrotik (utilisée par admin) |
+| `provision-router` | Génère config WireGuard + utilisateur RouterOS `konnectik-relay` (mot de passe par AP, table `router_credentials`). `action: rotate_router_credentials` réémet seulement le bloc `/user` |
 
 ### Secrets Supabase
 
@@ -160,6 +160,7 @@ NETWALLET_EMAIL           # email du compte Netwallet
 NETWALLET_SECONDARY_KEY   # pour signer le Hash
 MIKROTIK_RELAY_URL        # URL du VPS relay (pas encore déployé)
 MIKROTIK_RELAY_API_KEY    # auth du relay
+ROUTER_CREDENTIALS_KEK    # 32 octets base64, chiffre les mots de passe RouterOS par AP (même valeur dans /opt/konnectik-relay/.env)
 RESEND_API_KEY            # emails (autre projet)
 ```
 

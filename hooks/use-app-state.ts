@@ -168,6 +168,12 @@ function mapSeg(s: DbSeg, apById: Map<string, UiAP>): UiSeg {
     network_username: s.mikrotik_user_name ?? null,
     network_status: s.network_status ?? null,
     ap_ssid: ap?.ssid || null,
+    metering: s.metering ?? "wall_clock",
+    allotted_minutes: s.allotted_minutes ?? null,
+    network_uptime_seconds: s.network_uptime_seconds ?? 0,
+    network_online: s.network_online ?? false,
+    network_usage_seen_at: s.network_usage_seen_at ? new Date(s.network_usage_seen_at) : null,
+    paused_at: s.paused_at ? new Date(s.paused_at) : null,
   } as UiSeg
 }
 
@@ -481,8 +487,8 @@ export function useAppState() {
       const command = stableCommand(activationCommandRef, ACTIVATION_COMMAND_STORAGE, intent)
       await startSegmentFn(bundleId, ap.id, location, undefined, command.key)
       clearStableCommand(activationCommandRef, ACTIVATION_COMMAND_STORAGE)
-      toast.success("Session activée", {
-        description: "Connectez-vous au Wi-Fi avec les identifiants affichés.",
+      toast.success("Session prête", {
+        description: "Connectez-vous au Wi-Fi : le temps ne s’écoule que pendant la connexion.",
       })
       setSelectedAP(null)
       // Show the session (and its Wi-Fi credentials) right away instead of
@@ -529,8 +535,14 @@ export function useAppState() {
     const retryDelaysMs = [2_000, 4_000, 8_000]
     for (let attempt = 0; ; attempt++) {
       try {
-        await endSegmentFn(segmentId)
-        toast.success("Session terminée")
+        const result = await endSegmentFn(segmentId)
+        if (result.paused) {
+          toast.success("Session en pause", {
+            description: "Votre temps restant est conservé. Reconnectez-vous au Wi-Fi pour reprendre.",
+          })
+        } else {
+          toast.success("Session terminée")
+        }
         await queryClient.invalidateQueries({ queryKey: ["session-segments"] })
         return
       } catch (e) {

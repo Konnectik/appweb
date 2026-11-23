@@ -88,6 +88,12 @@ export interface SessionSegment {
   time_used_minutes: number | null
   mikrotik_user_name: string | null
   network_status: string | null
+  metering: "wall_clock" | "router_uptime" | null
+  allotted_minutes: number | null
+  network_uptime_seconds: number | null
+  network_online: boolean | null
+  network_usage_seen_at: string | null
+  paused_at: string | null
 }
 
 export interface WalletTransaction {

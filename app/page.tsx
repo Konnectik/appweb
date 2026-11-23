@@ -24,11 +24,15 @@ import { RechargeSheet } from "@/components/recharge-sheet"
 import { RechargeProgressModal } from "@/components/recharge-progress-modal"
 import { PurchaseConfirmSheet } from "@/components/purchase-confirm-sheet"
 import { useAppState } from "@/hooks/use-app-state"
+import { isSegmentRunning } from "@/lib/session-time"
 import { supabase } from "@/lib/supabase/client"
 import { toast } from "sonner"
 
 export default function KonnectikApp() {
   const state = useAppState()
+  // A usage-metered session that is not logged in to the Wi-Fi is paused: its
+  // time is not running and it is resumed like a bundle, not shown as connected.
+  const sessionPaused = state.activeSegment ? !isSegmentRunning(state.activeSegment) : false
 
   // Auth loading splash
   if (state.authLoading) {
@@ -117,10 +121,10 @@ export default function KonnectikApp() {
           ap={state.selectedAP}
           plans={state.plans.filter((p) => p.is_active)}
           walletBalance={state.user?.wallet_balance_xaf || 0}
-          hasResumableBundle={!!state.activeBundle && state.remainingMinutes > 0 && !state.activeSegment}
+          hasResumableBundle={!!state.activeBundle && state.remainingMinutes > 0 && (!state.activeSegment || sessionPaused)}
           resumableMinutes={state.remainingMinutes}
           isEligibleForTrial={!state.user?.first_trial_used_at}
-          isConnected={state.activeSegment?.ap_id === state.selectedAP.id}
+          isConnected={state.activeSegment?.ap_id === state.selectedAP.id && !sessionPaused}
           onBack={() => {
             state.setSelectedAP(null)
             state.setCurrentScreen("main")
@@ -264,7 +268,7 @@ export default function KonnectikApp() {
               state.setSelectedAP(ap)
               state.setCurrentScreen("bundles")
             }}
-            hasResumableBundle={!!state.activeBundle && state.remainingMinutes > 0 && !state.activeSegment}
+            hasResumableBundle={!!state.activeBundle && state.remainingMinutes > 0 && (!state.activeSegment || sessionPaused)}
             resumableBundleMinutes={state.remainingMinutes}
             activeAPId={state.activeSegment?.ap_id}
             selectedAPId={state.selectedAP?.id}
@@ -281,9 +285,9 @@ export default function KonnectikApp() {
                 className="mx-4 mt-3 mb-1 p-3 rounded-xl bg-primary text-primary-foreground flex items-center justify-between shadow-md hover:shadow-lg transition-shadow active:scale-[0.98]"
               >
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-2 h-2 rounded-full bg-white animate-pulse shrink-0" />
+                  <div className={`w-2 h-2 rounded-full bg-white shrink-0 ${sessionPaused ? "opacity-60" : "animate-pulse"}`} />
                   <div className="text-left min-w-0">
-                    <p className="text-xs opacity-90">Session active</p>
+                    <p className="text-xs opacity-90">{sessionPaused ? "Session en pause" : "Session active"}</p>
                     <p className="text-sm font-semibold truncate">{state.activeSegment.ap_name || "K-Zone"}</p>
                   </div>
                 </div>
@@ -330,10 +334,10 @@ export default function KonnectikApp() {
               state.setShowRechargeSheet(true)
             }}
             walletBalance={state.user?.wallet_balance_xaf || 0}
-            hasResumableBundle={!!state.activeBundle && state.remainingMinutes > 0 && !state.activeSegment}
+            hasResumableBundle={!!state.activeBundle && state.remainingMinutes > 0 && (!state.activeSegment || sessionPaused)}
             resumableMinutes={state.remainingMinutes}
             isEligibleForTrial={!state.user?.first_trial_used_at}
-            isConnected={state.activeSegment?.ap_id === state.selectedAP.id}
+            isConnected={state.activeSegment?.ap_id === state.selectedAP.id && !sessionPaused}
           />
         )}
       </main>

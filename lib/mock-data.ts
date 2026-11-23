@@ -225,6 +225,13 @@ export interface SessionSegment {
   network_username?: string | null
   network_status?: string | null
   ap_ssid?: string | null
+  /** 'router_uptime': time runs only while logged in to the Hotspot. */
+  metering?: "wall_clock" | "router_uptime" | null
+  allotted_minutes?: number | null
+  network_uptime_seconds?: number | null
+  network_online?: boolean | null
+  network_usage_seen_at?: Date | null
+  paused_at?: Date | null
 }
 
 export const mockSessionSegments: SessionSegment[] = [

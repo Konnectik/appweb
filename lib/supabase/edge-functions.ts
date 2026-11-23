@@ -87,7 +87,10 @@ export interface EndSegmentResponse {
   segment_id: string
   time_used_minutes: number
   remaining_minutes: number
-  bundle_status: "active" | "exhausted" | string
+  bundle_status?: "active" | "exhausted" | string
+  /** Usage-metered sessions are paused (time kept) rather than closed. */
+  paused?: boolean
+  already_ended?: boolean
   message?: string
 }
 export function endSegmentFn(segment_id: string) {

@@ -3,7 +3,7 @@ const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type'
 };
-const PLATFORM_FEE_RATE = 0.20; // 20% platform fee
+// Platform fee (20 %) lives in settle_segment_earnings (SQL).
 function formatTimeLimit(minutes) {
   const h = Math.floor(minutes / 60);
   const m = Math.floor(minutes % 60);
@@ -97,7 +97,7 @@ Deno.serve(async (req)=>{
     }
     const adminClient = createClient(Deno.env.get('SUPABASE_URL'), Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'));
     // 1. Fetch the active segment (include mikrotik_user_name)
-    const { data: segment, error: segError } = await adminClient.from('session_segments').select('id, bundle_id, ap_id, user_id, started_at, scheduled_end, status, time_used_minutes, mikrotik_user_name').eq('id', segment_id).eq('user_id', user.id).single();
+    const { data: segment, error: segError } = await adminClient.from('session_segments').select('id, bundle_id, ap_id, user_id, started_at, scheduled_end, status, time_used_minutes, mikrotik_user_name, metering, allotted_minutes, network_uptime_seconds, network_status').eq('id', segment_id).eq('user_id', user.id).single();
     if (segError || !segment) {
       return new Response(JSON.stringify({
         error: 'Segment not found or does not belong to user'
@@ -135,6 +135,45 @@ Deno.serve(async (req)=>{
           'Content-Type': 'application/json'
         }
       });
+    }
+    // 2c. Usage-metered sessions are paused, not closed: the Hotspot session is
+    // ended and the MAC cookie dropped, the account and its consumed uptime are
+    // kept, and the user resumes by logging in again. Time only runs while
+    // logged in, so nothing is billed while paused. The segment closes when the
+    // allotment is spent, when the bundle is activated on another K-Zone, or at
+    // the end of the bundle's validity.
+    if (segment.metering === 'router_uptime') {
+      const pausedAt = new Date().toISOString();
+      await adminClient.from('session_segments').update({ paused_at: pausedAt, network_online: false })
+        .eq('id', segment.id).eq('status', 'active');
+      if (segment.ap_id && segment.mikrotik_user_name && ['applied', 'verified'].includes(segment.network_status)) {
+        pendingRevocation = async ()=>{
+          await new Promise((resolve)=>setTimeout(resolve, REVOCATION_HEAD_START_MS));
+          try {
+            const { data: apData } = await adminClient.from('access_points').select('router_ip').eq('id', segment.ap_id).single();
+            if (!apData?.router_ip) throw new Error('access point has no router_ip');
+            const result = await callMikrotikRelay('hotspot/pause-user', {
+              router_ip: apData.router_ip, username: segment.mikrotik_user_name
+            });
+            if (result?.paused !== true) throw new Error('Relay did not confirm the pause');
+          } catch (pauseErr) {
+            console.error(`[end-segment] pause failed for segment ${segment.id}:`, pauseErr.message);
+            await adminClient.from('session_segments').update({ network_last_error: `pause failed: ${pauseErr.message}` })
+              .eq('id', segment.id);
+          }
+        };
+        runAfterResponse(pendingRevocation());
+        pendingRevocation = null;
+      }
+      const usedSeconds = segment.network_uptime_seconds || 0;
+      return new Response(JSON.stringify({
+        segment_id: segment.id,
+        paused: true,
+        paused_at: pausedAt,
+        time_used_minutes: Math.ceil(usedSeconds / 60),
+        remaining_minutes: Math.max(0, (segment.allotted_minutes || 0) - Math.ceil(usedSeconds / 60)),
+        message: 'Session paused'
+      }), { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
     }
     // 3. Claim the close while preserving a separately retryable network state.
     // the segment between our SELECT and now, `claimed` will be empty and we
@@ -209,60 +248,14 @@ Deno.serve(async (req)=>{
         status: 'exhausted'
       }).eq('id', segment.bundle_id);
     }
-    // 6. Provider revenue allocation (if AP is linked to a provider)
+    // 6. Provider revenue allocation: shared SQL rule (settle_segment_earnings),
+    // also used by expiry, exhaustion and hand-off closures. Idempotent.
     let earningsRecord = null;
-    if (segment.ap_id && bundle?.plan_id) {
-      // Fetch AP → provider
-      const { data: ap } = await adminClient.from('access_points').select('provider_id').eq('id', segment.ap_id).single();
-      // Fetch plan price
-      const { data: plan } = await adminClient.from('bundles').select('price').eq('id', bundle.plan_id).single();
-      if (ap?.provider_id && plan) {
-        const planPrice = plan.price ?? 0;
-        const totalMinutes = bundle.total_minutes || 1;
-        const timeRatio = timeUsedMinutes / totalMinutes;
-        const grossXaf = Math.round(planPrice * timeRatio);
-        const platformFee = Math.round(grossXaf * PLATFORM_FEE_RATE);
-        const netXaf = grossXaf - platformFee;
-        // Insert earnings record. provider_earnings_ledger.segment_id is UNIQUE
-        // (see phase4-v4-schema.sql) so a retry hits 23505 instead of double-paying.
-        const { data: earnings, error: earnErr } = await adminClient.from('provider_earnings_ledger').insert({
-          segment_id: segment.id,
-          bundle_id: segment.bundle_id,
-          ap_id: segment.ap_id,
-          provider_id: ap.provider_id,
-          time_used_minutes: timeUsedMinutes,
-          plan_price_xaf: planPrice,
-          time_ratio: timeRatio,
-          gross_xaf: grossXaf,
-          platform_fee_xaf: platformFee,
-          net_xaf: netXaf,
-          allocated_at: now.toISOString()
-        }).select('id, net_xaf').single();
-        if (earnErr && earnErr.code === '23505') {
-          // Already allocated for this segment by a prior call — idempotent skip.
-          console.log('[end-segment] earnings already allocated, skipping credit', {
-            segment_id: segment.id
-          });
-        } else if (earnErr) {
-          throw earnErr;
-        }
-        earningsRecord = earnings;
-        // Credit provider wallet
-        if (earnings) {
-          const { data: wallet } = await adminClient.from('provider_wallets').select('balance_xaf').eq('provider_id', ap.provider_id).maybeSingle();
-          if (wallet) {
-            await adminClient.from('provider_wallets').update({
-              balance_xaf: (wallet.balance_xaf || 0) + netXaf
-            }).eq('provider_id', ap.provider_id);
-          } else {
-            await adminClient.from('provider_wallets').insert({
-              provider_id: ap.provider_id,
-              balance_xaf: netXaf
-            });
-          }
-        }
-      }
-    }
+    const { error: settleError } = await adminClient.rpc('settle_segment_earnings', { p_segment_id: segment.id });
+    if (settleError) throw settleError;
+    const { data: earnings } = await adminClient.from('provider_earnings_ledger')
+      .select('id, net_xaf').eq('segment_id', segment.id).maybeSingle();
+    earningsRecord = earnings;
     if (pendingRevocation) runAfterResponse(pendingRevocation());
     return new Response(JSON.stringify({
       segment_id: segment.id,

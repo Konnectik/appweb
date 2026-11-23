@@ -55,8 +55,8 @@ test('disconnect replies before revoking the Wi-Fi access that carries the reply
   assert.match(endSegment, /setTimeout\(resolve, REVOCATION_HEAD_START_MS\)/);
   // Durable fallback: the closed row stays claimable by reconcile-network.
   assert.match(endSegment, /network_status: segment\.mikrotik_user_name \? 'revocation_pending'/);
-  // The error path must not leave the access open either.
-  assert.equal(endSegment.split('runAfterResponse(pendingRevocation())').length - 1, 2);
+  // Close path, error path (access must not stay open) and the metered pause.
+  assert.equal(endSegment.split('runAfterResponse(pendingRevocation())').length - 1, 3);
 });
 
 test('a lost reply is retried instead of crashing on a missing Response', () => {

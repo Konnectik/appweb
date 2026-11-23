@@ -212,7 +212,9 @@ RESEND_API_KEY            # emails (autre projet)
 3. Clic bouton → écran `bundles-screen.tsx` plein écran avec hero rouge + liste cards bundles
 4. Clic bundle → `purchase-confirm-sheet` confirmation paiement
 5. Succès → segment créé via edge function `start-segment`
-6. → `usage-screen` plein écran : countdown circulaire SVG, AP info, barre de progression, bouton Disconnect
+6. → `usage-screen` plein écran : identifiants Wi-Fi (portail captif), countdown, bouton « Mettre en pause »
+
+Décompte à l'usage (`metering = 'router_uptime'`, migration `20261123000200`) : le temps ne s'écoule que pendant que l'appareil est connecté au Hotspot, mesuré par RouterOS et remonté par le heartbeat du relay (`record_hotspot_usage`). « Mettre en pause » (`end-segment`) coupe la session Hotspot sans clore le segment ; reprendre sur la même K-Zone renvoie le même segment, activer ailleurs clôt l'ancien au temps mesuré. Clôture : allotment épuisé, autre K-Zone, ou fin de validité du bundle. Gains provider : `settle_segment_earnings` sur tous les chemins de clôture.
 
 Accès rapide à usage screen :
 - Banner rouge "Voir live →" en haut de l'onglet Sessions si active segment

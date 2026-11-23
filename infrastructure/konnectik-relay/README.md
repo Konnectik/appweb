@@ -78,3 +78,19 @@ Deployed 2026-11-23; backups `index.js.bak-20261123-router-auth` and
 
 Rollback: restore the `index.js` backup and restart. The legacy pair still works
 for routers that have it; rows in `router_credentials` are inert without `0005`.
+
+## Usage metering (`0006`)
+
+Paid time is the RouterOS uptime of the session's Hotspot account, not the wall
+clock. Each heartbeat the relay reads `/ip/hotspot/user` + `/ip/hotspot/active`
+(stored uptime is only updated at logout, so the running session is added) and
+calls `record_hotspot_usage`. RouterOS stops counting on logout, after the
+server idle-timeout (5 min without traffic) or the user keepalive-timeout
+(2 min after the device left), and enforces `limit-uptime` itself.
+
+`POST /hotspot/pause-user` ends the running session and drops the account's MAC
+cookies (otherwise the device logs straight back in); the account and its uptime
+are kept. `remove-user` now also drops MAC cookies.
+
+Deployed 2026-11-23; backups `index.js.bak-20261123-usage`,
+`operation-core.mjs.bak-20261123-usage`.

@@ -208,44 +208,64 @@ Deno.serve(async (req)=>{
         }
       });
     }
-    // 3. Compute remaining minutes (total_minutes minus all used minutes)
-    const { data: usedRows } = await adminClient.from('session_segments').select('time_used_minutes').eq('bundle_id', bundle_id);
-    const usedMinutes = (usedRows || []).reduce((sum, r)=>sum + (r.time_used_minutes || 0), 0);
-    const remainingMinutes = bundle.total_minutes - usedMinutes;
-    if (remainingMinutes <= 0) {
-      await adminClient.from('user_bundles').update({
-        status: 'exhausted'
-      }).eq('id', bundle_id);
-      return new Response(JSON.stringify({
-        error: 'No remaining minutes on this bundle'
-      }), {
-        status: 400,
-        headers: {
-          ...corsHeaders,
-          'Content-Type': 'application/json'
-        }
-      });
-    }
+    // 3-6. Remaining minutes and atomic activation. A bundle has at most one
+    // open segment. With usage metering that segment survives pauses:
+    //  - same K-Zone: it is resumed as is (same Wi-Fi account, consumed time kept);
+    //  - another K-Zone: it is closed at its last measured usage, then a new
+    //    activation is created here with what remains.
     const apRouterIp = ap.router_ip;
-    // 5. Compute scheduled end
-    const now = new Date();
-    const scheduledEnd = new Date(now.getTime() + remainingMinutes * 60000);
-    // Generate a Mikrotik username for this session
     const proposedNetworkUser = `k-${user.id.slice(0, 8)}-${activation_id.slice(0, 8)}`;
-    // 6. Create or recover the activation atomically. The segment has no
-    // scheduled_end until RouterOS read-back succeeds, so an ambiguous network
-    // result does not consume paid minutes or expire before a retry.
-    const { data: activation, error: segmentError } = await adminClient.rpc('create_activation_segment_atomic', {
-      p_user_id: user.id, p_bundle_id: bundle_id, p_ap_id: ap_id,
-      p_activation_id: activation_id, p_mac_address: mac_address || null,
-      p_ios_token: ios_token || null, p_network_username: proposedNetworkUser
-    });
-    if (segmentError) throw segmentError;
-    if (activation.outcome === 'active_conflict') {
-      return new Response(JSON.stringify({ error: 'An active session already exists for this bundle', segment_id: activation.segment_id }), {
+    let remainingMinutes = 0;
+    let activation = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { data: usedRows } = await adminClient.from('session_segments').select('time_used_minutes').eq('bundle_id', bundle_id);
+      const usedMinutes = (usedRows || []).reduce((sum, r)=>sum + (r.time_used_minutes || 0), 0);
+      remainingMinutes = bundle.total_minutes - usedMinutes;
+      if (remainingMinutes <= 0) {
+        await adminClient.from('user_bundles').update({ status: 'exhausted' }).eq('id', bundle_id);
+        return new Response(JSON.stringify({ error: 'No remaining minutes on this bundle' }), {
+          status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+        });
+      }
+      const { data: created, error: segmentError } = await adminClient.rpc('create_activation_segment_atomic', {
+        p_user_id: user.id, p_bundle_id: bundle_id, p_ap_id: ap_id,
+        p_activation_id: activation_id, p_mac_address: mac_address || null,
+        p_ios_token: ios_token || null, p_network_username: proposedNetworkUser
+      });
+      if (segmentError) throw segmentError;
+      if (created.outcome !== 'active_conflict') { activation = created; break; }
+      const { data: open } = await adminClient.from('session_segments')
+        .select('id, ap_id, status, metering, started_at, scheduled_end, allotted_minutes, network_uptime_seconds, network_online, mikrotik_user_name, network_status')
+        .eq('id', created.segment_id).single();
+      const resumable = open?.status === 'active' && open.metering === 'router_uptime'
+        && ['applied', 'verified'].includes(open.network_status);
+      if (resumable && open.ap_id === ap_id) {
+        return new Response(JSON.stringify({
+          segment_id: open.id, started_at: open.started_at, scheduled_end: open.scheduled_end,
+          metering: open.metering, allotted_minutes: open.allotted_minutes,
+          network_uptime_seconds: open.network_uptime_seconds,
+          remaining_minutes: Math.max(0, remainingMinutes),
+          mikrotik_user_name: open.mikrotik_user_name, network_status: open.network_status,
+          resumed: true, internet_access_confirmed: false,
+          message: 'Session resumed'
+        }), { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+      }
+      if (resumable && attempt === 0) {
+        const { error: closeError } = await adminClient.rpc('close_metered_segment', {
+          p_segment_id: open.id, p_reason: 'activated on another K-Zone'
+        });
+        if (closeError) throw closeError;
+        continue;
+      }
+      return new Response(JSON.stringify({ error: 'An active session already exists for this bundle', segment_id: created.segment_id }), {
         status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' }
       });
     }
+    if (!activation) throw new Error('activation could not be created');
+    // Paid time is the RouterOS uptime of the account (limit-uptime =
+    // remaining). scheduled_end is only the hard stop: the bundle's validity.
+    const now = new Date();
+    const validityEnd = bundle.expires_at ? new Date(bundle.expires_at) : new Date(now.getTime() + 30 * 86400_000);
     const segment = { id: activation.segment_id, mikrotik_user_name: activation.network_username };
     // 7. Authorize user on Mikrotik router via VPS relay
     if (ap_id && apRouterIp) {
@@ -261,7 +281,9 @@ Deno.serve(async (req)=>{
           throw new Error('Relay did not confirm RouterOS read-back');
         }
         await adminClient.from('session_segments').update({
-          status: 'active', started_at: now.toISOString(), scheduled_end: scheduledEnd.toISOString(), ended_at: null,
+          status: 'active', started_at: now.toISOString(), scheduled_end: validityEnd.toISOString(), ended_at: null,
+          metering: 'router_uptime', allotted_minutes: remainingMinutes,
+          network_uptime_seconds: 0, network_online: false, network_usage_seen_at: null, paused_at: null,
           network_status: 'verified',
           network_user_id: relayResult.network_user_id || segment.mikrotik_user_name,
           network_applied_at: new Date().toISOString(),
@@ -302,7 +324,10 @@ Deno.serve(async (req)=>{
     return new Response(JSON.stringify({
       segment_id: segment.id,
       started_at: now.toISOString(),
-      scheduled_end: scheduledEnd.toISOString(),
+      scheduled_end: validityEnd.toISOString(),
+      metering: 'router_uptime',
+      allotted_minutes: remainingMinutes,
+      network_uptime_seconds: 0,
       remaining_minutes: remainingMinutes,
       mikrotik_user_name: segment.mikrotik_user_name,
       activation_id,

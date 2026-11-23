@@ -1,0 +1,40 @@
+--- a/index.js
++++ b/index.js
+@@ -156,6 +156,18 @@
+     res.json(await networkOperations.removeUser(req.body));
+   } catch (err) {
+     console.error(`[remove-user] ${err.message}`);
++    res.status(502).json({ error: err.message });
++  }
++});
++
++// Pause a Konnectik session: end the running Hotspot session and drop the MAC
++// cookie; the account and its consumed uptime are kept for resumption.
++// Body: { router_ip, username }
++app.post("/hotspot/pause-user", requireApiKey, async (req, res) => {
++  try {
++    res.json(await networkOperations.pauseUser(req.body));
++  } catch (err) {
++    console.error(`[pause-user] ${err.message}`);
+     res.status(502).json({ error: err.message });
+   }
+ });
+@@ -350,6 +362,18 @@
+       p_source: "vps-relay-heartbeat",
+     });
+     if (healthErr) console.error(`[heartbeat] record health ${ap.id}:`, healthErr.message);
++
++    // Usage metering: report RouterOS uptime of Konnectik accounts so paid time
++    // is consumed only while a device is logged in.
++    if (routerApiOk && hotspotOk) {
++      try {
++        const usage = await networkOperations.readHotspotUsage({ router_ip: ap.router_ip });
++        const { error: usageErr } = await supabase.rpc("record_hotspot_usage", { p_ap_id: ap.id, p_usage: usage });
++        if (usageErr) console.error(`[heartbeat] record usage ${ap.id}:`, usageErr.message);
++      } catch (err) {
++        console.error(`[heartbeat] read usage ${ap.id}:`, err.message);
++      }
++    }
+   }
+ 
+   console.log(`[heartbeat] connected=${connected} disconnected=${disconnected} unreachable=${unreachable}`);

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
+import { formatHms, isSegmentRunning, isUsageMetered, segmentRemainingSeconds } from "@/lib/session-time"
 import { Empty, EmptyMedia, EmptyHeader, EmptyTitle, EmptyDescription } from "@/components/ui/empty"
 import { 
   type UserBundle, 
@@ -48,24 +49,17 @@ export function SessionsScreen({
     )
   }
 
-  // Countdown timer for active session
+  // Countdown for the active session: router-measured usage for metered
+  // sessions (frozen while paused), scheduled_end for legacy ones.
   useEffect(() => {
-    if (!activeSegment || !activeSegment.scheduled_end) return
-
-    const updateCountdown = () => {
-      const now = new Date()
-      const end = new Date(activeSegment.scheduled_end!)
-      const diff = Math.max(0, end.getTime() - now.getTime())
-      const hours = Math.floor(diff / (1000 * 60 * 60))
-      const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60))
-      const seconds = Math.floor((diff % (1000 * 60)) / 1000)
-      setCountdown(`${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`)
-    }
-
+    if (!activeSegment) return
+    const updateCountdown = () => setCountdown(formatHms(segmentRemainingSeconds(activeSegment)))
     updateCountdown()
     const interval = setInterval(updateCountdown, 1000)
     return () => clearInterval(interval)
   }, [activeSegment, sessionTimer])
+  const sessionRunning = activeSegment ? isSegmentRunning(activeSegment) : false
+  const sessionMetered = activeSegment ? isUsageMetered(activeSegment) : false
 
   if (bundles.length === 0) {
     return (
@@ -92,8 +86,8 @@ export function SessionsScreen({
           <div className="bg-primary text-primary-foreground rounded-2xl p-5">
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
-                <div className="w-2 h-2 rounded-full bg-white animate-pulse" />
-                <span className="text-sm font-medium opacity-90">Connected</span>
+                <div className={cn("w-2 h-2 rounded-full bg-white", sessionRunning ? "animate-pulse" : "opacity-60")} />
+                <span className="text-sm font-medium opacity-90">{sessionRunning ? "Connecté" : "En pause"}</span>
               </div>
               <Badge variant="secondary" className="bg-white/20 text-white border-0">
                 {activeBundle.session_type === "gift" ? "GIFT" : activeBundle.plan_name}
@@ -103,7 +97,9 @@ export function SessionsScreen({
             {/* Countdown */}
             <div className="text-center mb-4">
               <p className="text-4xl font-bold tracking-tight font-mono">{countdown}</p>
-              <p className="text-sm opacity-75 mt-1">remaining this session</p>
+              <p className="text-sm opacity-75 mt-1">
+                {sessionRunning ? "restant" : "restant — en pause tant que vous n’êtes pas connecté au Wi-Fi"}
+              </p>
             </div>
 
             {/* Progress bar */}
@@ -127,13 +123,15 @@ export function SessionsScreen({
               </div>
             </div>
 
-            <Button
-              variant="secondary"
-              onClick={() => onDisconnect(activeSegment.id)}
-              className="w-full bg-white/20 text-white border-0 hover:bg-white/30"
-            >
-              Disconnect
-            </Button>
+            {(!sessionMetered || sessionRunning) && (
+              <Button
+                variant="secondary"
+                onClick={() => onDisconnect(activeSegment.id)}
+                className="w-full bg-white/20 text-white border-0 hover:bg-white/30"
+              >
+                {sessionMetered ? "Mettre en pause" : "Déconnecter"}
+              </Button>
+            )}
           </div>
         </div>
       )}

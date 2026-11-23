@@ -221,6 +221,10 @@ export interface SessionSegment {
   time_limit_minutes: number
   gross_earned_xaf: number
   provider_net_xaf: number
+  /** Hotspot account created on the router for this session (captive portal login). */
+  network_username?: string | null
+  network_status?: string | null
+  ap_ssid?: string | null
 }
 
 export const mockSessionSegments: SessionSegment[] = [

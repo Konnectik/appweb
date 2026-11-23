@@ -1,6 +1,6 @@
 "use client"
 
-import { Fragment, useEffect, useMemo } from "react"
+import { Fragment, useEffect, useRef } from "react"
 import { MapContainer, TileLayer, Marker, Popup, Circle, useMap, useMapEvents } from "react-leaflet"
 import L from "leaflet"
 import type { AccessPoint } from "@/lib/supabase/types"
@@ -50,13 +50,47 @@ function userLocationIcon() {
   })
 }
 
-// --- Recenter button hook -------------------------------------------
+// --- Centering on the user ------------------------------------------
+// MapContainer only reads `center` on mount, and the GPS fix always arrives
+// after mount. Center once on the first fix (unless the user already moved
+// the map), then only when the recenter button is pressed. Dependencies are
+// primitives: the parent passes a new [lat, lng] array on every render.
 
-function FlyToOnChange({ center }: { center: [number, number] | null }) {
+function UserCentering({
+  latitude,
+  longitude,
+  recenterTrigger,
+}: {
+  latitude: number | null
+  longitude: number | null
+  recenterTrigger: number
+}) {
   const map = useMap()
+  const centeredOnce = useRef(false)
+  const userMoved = useRef(false)
+  const lastTrigger = useRef(recenterTrigger)
+
+  useMapEvents({
+    dragstart: () => { userMoved.current = true },
+    zoomstart: (event: { originalEvent?: Event }) => {
+      // setView/flyTo also emit zoomstart; only a gesture carries originalEvent.
+      if (event.originalEvent) userMoved.current = true
+    },
+  })
+
   useEffect(() => {
-    if (center) map.flyTo(center, 14, { duration: 0.8 })
-  }, [center, map])
+    if (latitude == null || longitude == null) return
+    if (recenterTrigger !== lastTrigger.current) {
+      lastTrigger.current = recenterTrigger
+      map.flyTo([latitude, longitude], Math.max(map.getZoom(), 16), { duration: 0.8 })
+      return
+    }
+    if (!centeredOnce.current && !userMoved.current) {
+      centeredOnce.current = true
+      map.setView([latitude, longitude], 16, { animate: false })
+    }
+  }, [latitude, longitude, recenterTrigger, map])
+
   return null
 }
 
@@ -109,10 +143,10 @@ export default function LeafletMap({
   detailOpen = false,
   onMapInteraction,
 }: LeafletMapProps) {
-  // Default center: Yaoundé (Cameroon) — adjust as needed.
-  const DEFAULT_CENTER: [number, number] = [3.848, 11.502]
+  // Fallback until the GPS fix arrives (or if it is refused): Douala, where
+  // the K-Zones are deployed.
+  const DEFAULT_CENTER: [number, number] = [4.0511, 9.7679]
   const center = userLocation ?? DEFAULT_CENTER
-  const flyTarget = useMemo(() => (recenterTrigger ? userLocation : null), [recenterTrigger, userLocation])
 
   const validAPs = accessPoints.filter(
     (ap) => typeof ap.latitude === "number" && typeof ap.longitude === "number"
@@ -214,7 +248,11 @@ export default function LeafletMap({
           )
         })}
 
-        <FlyToOnChange center={flyTarget} />
+        <UserCentering
+          latitude={userLocation?.[0] ?? null}
+          longitude={userLocation?.[1] ?? null}
+          recenterTrigger={recenterTrigger ?? 0}
+        />
         <MapInteractionRecovery detailOpen={detailOpen} onMapInteraction={onMapInteraction} />
       </MapContainer>
     </>

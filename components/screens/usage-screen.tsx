@@ -1,10 +1,39 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { ArrowLeft, MapPin, Wifi, Power, Clock, Loader2 } from "lucide-react"
+import { ArrowLeft, MapPin, Wifi, Power, Clock, Loader2, Copy, ExternalLink, KeyRound } from "lucide-react"
+import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { formatMinutes, type SessionSegment } from "@/lib/mock-data"
+import { hotspotCredentials } from "@/lib/hotspot"
+
+function CredentialRow({ label, value }: { label: string; value: string }) {
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(value)
+      toast.success(`${label} copié`)
+    } catch {
+      toast.error("Copie impossible, saisissez-le manuellement")
+    }
+  }
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-xl bg-muted px-3 py-2">
+      <div className="min-w-0">
+        <p className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</p>
+        <p className="font-mono text-sm font-semibold text-foreground break-all select-all">{value}</p>
+      </div>
+      <button
+        type="button"
+        onClick={copy}
+        className="w-9 h-9 shrink-0 rounded-full flex items-center justify-center hover:bg-background transition-colors"
+        aria-label={`Copier ${label.toLowerCase()}`}
+      >
+        <Copy className="w-4 h-4 text-muted-foreground" />
+      </button>
+    </div>
+  )
+}
 
 interface UsageScreenProps {
   activeSegment: SessionSegment | null
@@ -74,6 +103,8 @@ export function UsageScreen({
     : sessionTimer + remainingSec) || 1
   const usedSec = Math.max(0, totalSec - remainingSec)
   const progress = Math.min(100, Math.max(0, (usedSec / totalSec) * 100))
+
+  const credentials = hotspotCredentials(activeSegment.network_username, activeSegment.network_status)
 
   const handleDisconnect = async () => {
     setDisconnecting(true)
@@ -145,6 +176,38 @@ export function UsageScreen({
               Active
             </span>
           </div>
+        </div>
+
+        {/* Wi-Fi access: captive portal credentials for this session */}
+        <div className="bg-card border border-border rounded-2xl p-4 mb-4">
+          <div className="flex items-center gap-2 mb-3">
+            <KeyRound className="w-4 h-4 text-primary" />
+            <p className="text-sm font-semibold text-foreground">Accès Wi-Fi</p>
+          </div>
+          {credentials ? (
+            <>
+              <ol className="text-xs text-muted-foreground space-y-1 mb-3 list-decimal list-inside">
+                <li>Connectez-vous au réseau Wi-Fi {activeSegment.ap_ssid ? <span className="font-semibold text-foreground">« {activeSegment.ap_ssid} »</span> : "de la K-Zone"}.</li>
+                <li>Appuyez sur « Se connecter au Wi-Fi », ou saisissez ces identifiants sur la page de connexion qui s’ouvre.</li>
+              </ol>
+              <div className="space-y-2 mb-3">
+                <CredentialRow label="Identifiant" value={credentials.username} />
+                <CredentialRow label="Mot de passe" value={credentials.password} />
+              </div>
+              <Button asChild className="w-full h-11 font-semibold">
+                <a href={credentials.loginUrl} target="_blank" rel="noopener noreferrer">
+                  <ExternalLink className="w-4 h-4 mr-2" /> Se connecter au Wi-Fi
+                </a>
+              </Button>
+              <p className="text-[11px] text-muted-foreground text-center mt-2">
+                Ces identifiants ne valent que pour cette session.
+              </p>
+            </>
+          ) : (
+            <p className="text-xs text-muted-foreground flex items-center gap-2">
+              <Loader2 className="w-3.5 h-3.5 animate-spin" /> Préparation de votre accès Wi-Fi…
+            </p>
+          )}
         </div>
 
         {/* Progress bar */}

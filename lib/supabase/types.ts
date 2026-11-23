@@ -86,6 +86,8 @@ export interface SessionSegment {
   scheduled_end: string | null
   ended_at: string | null
   time_used_minutes: number | null
+  mikrotik_user_name: string | null
+  network_status: string | null
 }
 
 export interface WalletTransaction {

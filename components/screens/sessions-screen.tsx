@@ -182,6 +182,8 @@ export function SessionsScreen({
             
             // Skip active bundle in history (shown above)
             if (bundle.status === "active" && activeBundle?.id === bundle.id) return null
+            // An expired bundle that was never used is noise, not history.
+            if (bundle.status === "expired" && bundleSegments.length === 0) return null
             
             return (
               <div key={bundle.id} className="bg-card border border-border rounded-xl overflow-hidden">

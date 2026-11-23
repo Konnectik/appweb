@@ -2,6 +2,7 @@
 
 import { useState, useCallback, useEffect, useMemo, useRef } from "react"
 import { toast } from "sonner"
+import { useQueryClient } from "@tanstack/react-query"
 import { useAuth } from "@/contexts/auth-context"
 import {
   useAccessPoints,
@@ -127,6 +128,12 @@ function mapPlan(b: DbBundle): UiPlan {
 }
 
 function mapUB(ub: DbUB, planNameById: Map<string, string>): UiUB {
+  // The database keeps status 'active' after expires_at until something
+  // touches the row, so the validity date is authoritative here. Otherwise an
+  // expired bundle is offered as "Reprendre" and refused by start-segment.
+  const expiresAt = ub.expires_at ? new Date(ub.expires_at) : null
+  const rawStatus = (ub.status as UiUB["status"]) ?? "active"
+  const status = rawStatus === "active" && expiresAt && expiresAt.getTime() <= Date.now() ? "expired" : rawStatus
   return {
     id: ub.id,
     user_id: ub.user_id,
@@ -134,9 +141,9 @@ function mapUB(ub: DbUB, planNameById: Map<string, string>): UiUB {
     plan_name: (ub.plan_id && planNameById.get(ub.plan_id)) || "",
     session_type: (ub.session_type as UiUB["session_type"]) ?? "paid",
     total_minutes: ub.total_minutes ?? 0,
-    status: (ub.status as UiUB["status"]) ?? "active",
+    status,
     purchased_at: new Date(ub.purchased_at),
-    expires_at: ub.expires_at ? new Date(ub.expires_at) : null,
+    expires_at: expiresAt,
   } as UiUB
 }
 
@@ -157,6 +164,9 @@ function mapSeg(s: DbSeg, apById: Map<string, UiAP>): UiSeg {
     time_limit_minutes: 0,
     gross_earned_xaf: 0,
     provider_net_xaf: 0,
+    network_username: s.mikrotik_user_name ?? null,
+    network_status: s.network_status ?? null,
+    ap_ssid: ap?.ssid || null,
   } as UiSeg
 }
 
@@ -220,6 +230,7 @@ export function useAppState() {
 
   // Navigation / UI
   const [currentScreen, setCurrentScreen] = useState<Screen>("main")
+  const queryClient = useQueryClient()
   const [activeTab, setActiveTab] = useState<TabId>("map")
   const [menuOpen, setMenuOpen] = useState(false)
   const [selectedAP, setSelectedAP] = useState<UiAP | null>(null)
@@ -469,16 +480,20 @@ export function useAppState() {
       const command = stableCommand(activationCommandRef, ACTIVATION_COMMAND_STORAGE, intent)
       await startSegmentFn(bundleId, ap.id, location, undefined, command.key)
       clearStableCommand(activationCommandRef, ACTIVATION_COMMAND_STORAGE)
-      toast.success("Autorisation réseau appliquée", {
-        description: "La connexion Internet sera confirmée par le portail réseau.",
+      toast.success("Session activée", {
+        description: "Connectez-vous au Wi-Fi avec les identifiants affichés.",
       })
       setSelectedAP(null)
+      // Show the session (and its Wi-Fi credentials) right away instead of
+      // waiting for the realtime update to land.
+      await queryClient.invalidateQueries({ queryKey: ["session-segments"] })
+      setCurrentScreen("usage")
       return true
     } catch (e) {
       failAction("Impossible d’activer la session", e)
       return false
     }
-  }, [failAction, requestActivationLocation])
+  }, [failAction, requestActivationLocation, queryClient])
 
   const purchaseBundle = useCallback(async (plan: UiPlan, ap: UiAP) => {
     if (!user) return

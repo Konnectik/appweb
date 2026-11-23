@@ -66,7 +66,8 @@ export function MapScreen({
   const [recenterTick, setRecenterTick] = useState(0)
   const [geoError, setGeoError] = useState<string | null>(null)
 
-  // Request geolocation once on mount. On HTTPS the browser will prompt.
+  // Follow the position while the map is open (proximity and the user marker
+  // stay current without reload). On HTTPS the browser will prompt once.
   useEffect(() => {
     if (typeof navigator === "undefined" || !navigator.geolocation) {
       setGeoError("Geolocation not supported by this browser")
@@ -76,7 +77,7 @@ export function MapScreen({
       setGeoError("Geolocation requires HTTPS")
       return
     }
-    navigator.geolocation.getCurrentPosition(
+    const watchId = navigator.geolocation.watchPosition(
       (pos) => {
         setUserLocation({
           latitude: pos.coords.latitude,
@@ -97,8 +98,9 @@ export function MapScreen({
             : err.message
         setGeoError(msg)
       },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 }
     )
+    return () => navigator.geolocation.clearWatch(watchId)
   }, [])
 
   // Map raw items to the shape Leaflet expects, keep an index for original lookup

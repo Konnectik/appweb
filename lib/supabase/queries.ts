@@ -1,7 +1,7 @@
 "use client"
 
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
-import { useEffect } from "react"
+import { useQuery, useMutation, useQueryClient, type QueryKey } from "@tanstack/react-query"
+import { useEffect, useRef } from "react"
 import { supabase } from "./client"
 import { useAuth } from "@/contexts/auth-context"
 import type {
@@ -14,9 +14,61 @@ import type {
   GiftCredit,
 } from "./types"
 
+// --- Realtime ----------------------------------------------------------------
+//
+// Each subscription invalidates its queries when a row changes. It also
+// invalidates every time the channel (re)subscribes: a phone switching Wi-Fi
+// or leaving a captive portal drops the socket, and the events missed while
+// offline are not replayed. Bursts (e.g. AP health every 30 s) are debounced.
+// Tables must be in the supabase_realtime publication; RLS limits each user
+// to their own rows.
+
+type ChangeSpec = { table: string; event?: "*" | "INSERT" | "UPDATE" | "DELETE"; filter?: string }
+
+export function useRealtimeInvalidation(
+  channelName: string | null,
+  changes: ChangeSpec[],
+  queryKeys: QueryKey[],
+  debounceMs = 300,
+) {
+  const qc = useQueryClient()
+  const keysRef = useRef(queryKeys)
+  keysRef.current = queryKeys
+  const specKey = JSON.stringify(changes)
+
+  useEffect(() => {
+    if (!channelName) return
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const invalidate = () => {
+      if (timer) clearTimeout(timer)
+      timer = setTimeout(() => {
+        for (const key of keysRef.current) qc.invalidateQueries({ queryKey: key })
+      }, debounceMs)
+    }
+    let channel = supabase.channel(channelName)
+    for (const change of JSON.parse(specKey) as ChangeSpec[]) {
+      channel = channel.on(
+        "postgres_changes",
+        { event: change.event ?? "*", schema: "public", table: change.table, ...(change.filter ? { filter: change.filter } : {}) },
+        invalidate,
+      )
+    }
+    channel.subscribe((status) => {
+      if (status === "SUBSCRIBED") invalidate()
+    })
+    return () => {
+      if (timer) clearTimeout(timer)
+      supabase.removeChannel(channel)
+    }
+  }, [channelName, specKey, debounceMs, qc])
+}
+
 // --- Access points (public; readable by all signed-in users) ------------------
 
 export function useAccessPoints() {
+  const { user } = useAuth()
+  // Availability changes (heartbeat every 30 s) reach the map without reload.
+  useRealtimeInvalidation(user ? `access-points:${user.id}` : null, [{ table: "access_points" }], [["access-points"]], 2_000)
   return useQuery({
     queryKey: ["access-points"],
     queryFn: async () => {
@@ -25,6 +77,7 @@ export function useAccessPoints() {
       return (data ?? []) as AccessPoint[]
     },
     staleTime: 60_000,
+    refetchInterval: 60_000,
   })
 }
 
@@ -50,6 +103,11 @@ export function usePlans() {
 
 export function useUserBundles() {
   const { user } = useAuth()
+  useRealtimeInvalidation(
+    user ? `bundles:${user.id}` : null,
+    [{ table: "user_bundles", filter: `user_id=eq.${user?.id}` }],
+    [["user-bundles", user?.id]],
+  )
   return useQuery({
     queryKey: ["user-bundles", user?.id],
     enabled: !!user,
@@ -69,7 +127,6 @@ export function useUserBundles() {
 
 export function useSessionSegments() {
   const { user } = useAuth()
-  const qc = useQueryClient()
 
   const query = useQuery({
     queryKey: ["session-segments", user?.id],
@@ -84,23 +141,18 @@ export function useSessionSegments() {
       if (error) throw error
       return (data ?? []) as SessionSegment[]
     },
+    // Safety net while visible (React Query pauses it in the background):
+    // session end, pause and usage also arrive by realtime.
+    refetchInterval: 30_000,
   })
 
-  // Realtime: any change to this user's segments invalidates the cache.
-  useEffect(() => {
-    if (!user) return
-    const channel = supabase
-      .channel(`segments:${user.id}`)
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "session_segments", filter: `user_id=eq.${user.id}` },
-        () => qc.invalidateQueries({ queryKey: ["session-segments", user.id] })
-      )
-      .subscribe()
-    return () => {
-      supabase.removeChannel(channel)
-    }
-  }, [user, qc])
+  // Session start/pause/end and router-measured usage. A session ending also
+  // changes the bundle's remaining time.
+  useRealtimeInvalidation(
+    user ? `segments:${user.id}` : null,
+    [{ table: "session_segments", filter: `user_id=eq.${user?.id}` }],
+    [["session-segments", user?.id], ["user-bundles", user?.id]],
+  )
 
   return query
 }
@@ -109,7 +161,6 @@ export function useSessionSegments() {
 
 export function useWalletTransactions() {
   const { user } = useAuth()
-  const qc = useQueryClient()
 
   const query = useQuery({
     queryKey: ["wallet-transactions", user?.id],
@@ -126,28 +177,12 @@ export function useWalletTransactions() {
     },
   })
 
-  useEffect(() => {
-    if (!user) return
-    const channel = supabase
-      .channel(`wallet:${user.id}`)
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "wallet_transactions", filter: `user_id=eq.${user.id}` },
-        () => {
-          qc.invalidateQueries({ queryKey: ["wallet-transactions", user.id] })
-          qc.invalidateQueries({ queryKey: ["profile", user.id] })
-        }
-      )
-      .on(
-        "postgres_changes",
-        { event: "UPDATE", schema: "public", table: "profiles", filter: `id=eq.${user.id}` },
-        () => qc.invalidateQueries({ queryKey: ["profile", user.id] })
-      )
-      .subscribe()
-    return () => {
-      supabase.removeChannel(channel)
-    }
-  }, [user, qc])
+  // Balance itself is pushed by the profile channel in auth-context.
+  useRealtimeInvalidation(
+    user ? `wallet:${user.id}` : null,
+    [{ table: "wallet_transactions", filter: `user_id=eq.${user?.id}` }],
+    [["wallet-transactions", user?.id]],
+  )
 
   return query
 }
@@ -156,7 +191,6 @@ export function useWalletTransactions() {
 
 export function useNotifications() {
   const { user } = useAuth()
-  const qc = useQueryClient()
 
   const query = useQuery({
     queryKey: ["notifications", user?.id],
@@ -173,20 +207,11 @@ export function useNotifications() {
     },
   })
 
-  useEffect(() => {
-    if (!user) return
-    const channel = supabase
-      .channel(`notifs:${user.id}`)
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "notifications", filter: `user_id=eq.${user.id}` },
-        () => qc.invalidateQueries({ queryKey: ["notifications", user.id] })
-      )
-      .subscribe()
-    return () => {
-      supabase.removeChannel(channel)
-    }
-  }, [user, qc])
+  useRealtimeInvalidation(
+    user ? `notifs:${user.id}` : null,
+    [{ table: "notifications", filter: `user_id=eq.${user?.id}` }],
+    [["notifications", user?.id]],
+  )
 
   return query
 }
@@ -195,7 +220,6 @@ export function useNotifications() {
 
 export function useGiftCredits() {
   const { user } = useAuth()
-  const qc = useQueryClient()
 
   const query = useQuery({
     queryKey: ["gift-credits", user?.id],
@@ -211,20 +235,11 @@ export function useGiftCredits() {
     },
   })
 
-  useEffect(() => {
-    if (!user) return
-    const channel = supabase
-      .channel(`gifts:${user.id}`)
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "gift_credits", filter: `user_id=eq.${user.id}` },
-        () => qc.invalidateQueries({ queryKey: ["gift-credits", user.id] })
-      )
-      .subscribe()
-    return () => {
-      supabase.removeChannel(channel)
-    }
-  }, [user, qc])
+  useRealtimeInvalidation(
+    user ? `gifts:${user.id}` : null,
+    [{ table: "gift_credits", filter: `user_id=eq.${user?.id}` }],
+    [["gift-credits", user?.id]],
+  )
 
   return query
 }

@@ -501,15 +501,15 @@ export const mockGiftCredits: GiftCredit[] = [
 ]
 
 // Helper functions to compute derived values
+// Same rule as start-segment: every segment of the bundle consumes its
+// time_used_minutes, whatever its status. The database writes 'ended' /
+// 'expired', which a status filter on the legacy UI names never matched, so a
+// resumed bundle used to show its full duration.
 export function computeBundleRemainingMinutes(bundle: UserBundle, segments: SessionSegment[]): number {
-  const completedMinutes = segments
-    .filter(s => s.bundle_id === bundle.id && (s.status === "completed" || s.status === "terminated"))
-    .reduce((sum, s) => sum + s.time_used_minutes, 0)
-  
-  const activeSegment = segments.find(s => s.bundle_id === bundle.id && s.status === "active")
-  const activeMinutes = activeSegment?.time_used_minutes ?? 0
-  
-  return Math.max(0, bundle.total_minutes - completedMinutes - activeMinutes)
+  const usedMinutes = segments
+    .filter(s => s.bundle_id === bundle.id)
+    .reduce((sum, s) => sum + (s.time_used_minutes || 0), 0)
+  return Math.max(0, bundle.total_minutes - usedMinutes)
 }
 
 export function getActiveSegment(segments: SessionSegment[]): SessionSegment | null {

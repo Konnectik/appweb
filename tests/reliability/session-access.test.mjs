@@ -31,3 +31,17 @@ test('map centers on the first GPS fix and recenters only on request', () => {
   assert.match(leaflet, /!centeredOnce\.current && !userMoved\.current/);
   assert.doesNotMatch(leaflet, /FlyToOnChange|useMemo\(\(\) => \(recenterTrigger/);
 });
+
+test('remaining minutes in the app follow the start-segment rule', async () => {
+  const { computeBundleRemainingMinutes } = await import('../../lib/mock-data.ts');
+  const bundle = { id: 'b1', total_minutes: 60 };
+  const segments = [
+    { bundle_id: 'b1', status: 'ended', time_used_minutes: 18 },
+    { bundle_id: 'b1', status: 'expired', time_used_minutes: 5 },
+    { bundle_id: 'other', status: 'ended', time_used_minutes: 30 },
+  ];
+  assert.equal(computeBundleRemainingMinutes(bundle, segments), 37);
+  assert.equal(computeBundleRemainingMinutes(bundle, [{ bundle_id: 'b1', status: 'ended', time_used_minutes: 90 }]), 0);
+  const startSegment = readFileSync(new URL('../../supabase/functions/start-segment/index.ts', import.meta.url), 'utf8');
+  assert.match(startSegment, /select\('time_used_minutes'\)\.eq\('bundle_id', bundle_id\)/);
+});

@@ -47,7 +47,7 @@ export function InstallPrompt() {
   const [showIosHint, setShowIosHint] = useState(false)
 
   useEffect(() => {
-    if (isStandalone() || wasRecentlyDismissed()) return
+    if (window.location.pathname.startsWith("/legal") || isStandalone() || wasRecentlyDismissed()) return
 
     const onBeforeInstall = (e: Event) => {
       e.preventDefault()

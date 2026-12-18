@@ -44,6 +44,9 @@ export function HelpScreen({ onBack }: { onBack: () => void }) {
             </div>
           </section>
         ))}
+        <a className="block rounded-xl border bg-card p-4 text-sm font-semibold text-primary" href="/legal" target="_blank" rel="noopener noreferrer">
+          Conditions, confidentialité et conventions
+        </a>
       </div>
     </div>
   )

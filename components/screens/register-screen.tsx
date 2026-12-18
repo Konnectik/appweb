@@ -60,7 +60,7 @@ export function RegisterScreen({
     setLocalError(null)
 
     if (!termsAgreed) {
-      setLocalError("Vous devez accepter les conditions d'utilisation.")
+      setLocalError("Confirmez avoir pris connaissance des projets.")
       return
     }
     if (password !== confirmPwd) {
@@ -252,9 +252,9 @@ export function RegisterScreen({
               className="mt-0.5"
             />
             <span>
-              By checking the box you agree to our{" "}
-              <a href="#" className="text-primary font-medium">Terms</a> and{" "}
-              <a href="#" className="text-primary font-medium">Conditions</a>
+              J’ai pris connaissance des projets de{" "}
+              <a href="/legal/terms" target="_blank" rel="noopener noreferrer" className="text-primary underline">CGU</a> et de{" "}
+              <a href="/legal/privacy" target="_blank" rel="noopener noreferrer" className="text-primary underline">politique de confidentialité</a>.
             </span>
           </label>
 

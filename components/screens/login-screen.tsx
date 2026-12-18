@@ -148,6 +148,9 @@ export function LoginScreen({ onLogin, onGoogleLogin, onRegister, onForgotPasswo
             Sign Up
           </button>
         </p>
+        <a className="block pb-4 text-center text-xs text-muted-foreground underline" href="/legal" target="_blank" rel="noopener noreferrer">
+          Conditions et confidentialité
+        </a>
       </div>
     </div>
   )

@@ -49,7 +49,7 @@ export function CompleteProfileScreen({ onDone }: CompleteProfileScreenProps) {
     if (!normalizedPhone) return setErr("Format invalide. Ex: 6XXXXXXXX.")
     if (!dob) return setErr("Date de naissance requise.")
     if (!gender) return setErr("Veuillez préciser votre genre.")
-    if (!terms) return setErr("Vous devez accepter les conditions.")
+    if (!terms) return setErr("Confirmez avoir pris connaissance des projets.")
 
     setSaving(true)
     const { error } = await supabase
@@ -58,7 +58,7 @@ export function CompleteProfileScreen({ onDone }: CompleteProfileScreenProps) {
         phone: normalizedPhone,
         date_of_birth: dob,
         gender,
-        terms_agreed_at: new Date().toISOString(),
+        terms_agreed_at: profile?.terms_agreed_at ?? new Date().toISOString(),
       })
       .eq("id", user.id)
     setSaving(false)
@@ -142,8 +142,9 @@ export function CompleteProfileScreen({ onDone }: CompleteProfileScreenProps) {
           <label className="flex items-start gap-2 text-xs text-muted-foreground cursor-pointer pt-2">
             <Checkbox checked={terms} onCheckedChange={(v) => setTerms(v === true)} className="mt-0.5" />
             <span>
-              J'accepte les <a className="text-primary font-medium" href="#">Termes</a> et{" "}
-              <a className="text-primary font-medium" href="#">Conditions</a> d'utilisation de Konnectik.
+              J’ai pris connaissance des projets de{" "}
+              <a href="/legal/terms" target="_blank" rel="noopener noreferrer" className="text-primary underline">CGU</a> et de{" "}
+              <a href="/legal/privacy" target="_blank" rel="noopener noreferrer" className="text-primary underline">politique de confidentialité</a>.
             </span>
           </label>
 

@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useRef } from "react"
+import { useEffect, useState } from "react"
 import { CheckCircle2, XCircle, Smartphone, Loader2, Clock } from "lucide-react"
 import { Button } from "@/components/ui/button"
 
@@ -27,24 +27,18 @@ export function RechargeProgressModal({
   onClose,
   onRetry,
 }: RechargeProgressModalProps) {
-  const tickRef = useRef(0)
+  const [now, setNow] = useState(Date.now)
 
   // Force a re-render every second while we are waiting, so the countdown shows.
   useEffect(() => {
     if (!open) return
     if (status !== "awaiting_ussd" && status !== "initiating") return
-    const id = setInterval(() => {
-      tickRef.current = (tickRef.current + 1) % 100000
-    }, 1000)
+    setNow(Date.now())
+    const id = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(id)
   }, [open, status])
 
-  const remainingSec = useMemo(() => {
-    if (!startedAt) return null
-    const elapsed = Date.now() - startedAt
-    const remaining = USSD_TIMEOUT_MS - elapsed
-    return Math.max(0, Math.floor(remaining / 1000))
-  }, [startedAt, tickRef.current]) // eslint-disable-line react-hooks/exhaustive-deps
+  const remainingSec = startedAt ? Math.max(0, Math.floor((USSD_TIMEOUT_MS - (now - startedAt)) / 1000)) : null
 
   if (!open) return null
 
@@ -97,11 +91,11 @@ export function RechargeProgressModal({
               <h3 className="text-lg font-semibold text-foreground">Validez sur votre téléphone</h3>
               <p className="text-sm text-muted-foreground mt-1">
                 Une notification {providerName} a été envoyée. Entrez votre code PIN pour confirmer{" "}
-                <span className="font-semibold text-foreground">{amountXaf.toLocaleString()} XAF</span>.
+                <span className="font-semibold text-foreground">{(amountXaf + Math.ceil(amountXaf * 0.05)).toLocaleString()} XAF</span>.
               </p>
               {remainingSec !== null && (
                 <p className="text-xs text-muted-foreground mt-3">
-                  Expire dans <span className="font-mono font-semibold">{Math.floor(remainingSec / 60)}:{String(remainingSec % 60).padStart(2, "0")}</span>
+                  Vérification dans <span className="font-mono font-semibold">{Math.floor(remainingSec / 60)}:{String(remainingSec % 60).padStart(2, "0")}</span>
                 </p>
               )}
             </>
@@ -124,7 +118,7 @@ export function RechargeProgressModal({
           )}
           {status === "timeout" && (
             <>
-              <h3 className="text-lg font-semibold text-foreground">Délai dépassé</h3>
+              <h3 className="text-lg font-semibold text-foreground">Statut à vérifier</h3>
               <p className="text-sm text-muted-foreground mt-1">
                 Statut non confirmé. Vérifiez votre historique Mobile Money et votre wallet avant toute nouvelle tentative. Contactez le support si nécessaire.
               </p>
@@ -168,7 +162,7 @@ export function RechargeProgressModal({
               </Button>
               {status === "failed" && onRetry && (
                 <Button type="button" onClick={onRetry} className="flex-1 h-11">
-                  Réessayer
+                  Modifier et réessayer
                 </Button>
               )}
             </>

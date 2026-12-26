@@ -248,10 +248,13 @@ export function useAppState() {
   const [sessionTimer, setSessionTimer] = useState(0)
 
   // --- Recharge progress (live status from initiate-recharge → webhook) ---
+  type RechargeDraft = { amountXaf: number; method: "mtn" | "orange"; phone: string }
+  const [rechargeDraft, setRechargeDraft] = useState<RechargeDraft | null>(null)
   type PendingRecharge = {
     transactionId: string
     amountXaf: number
     method: "mtn" | "orange"
+    phone: string
     startedAt: number
     status: "initiating" | "awaiting_ussd" | "confirmed" | "failed" | "timeout"
   }
@@ -361,7 +364,7 @@ export function useAppState() {
   }, [])
 
   const rechargeInFlightRef = useRef(false)
-  const rechargeWallet = useCallback(async (amount: number, method: "mtn" | "orange") => {
+  const rechargeWallet = useCallback(async (amount: number, method: "mtn" | "orange", phone: string) => {
     if (!user || rechargeInFlightRef.current) return
     setActionError(null)
     const scheduleRefreshes = () => {
@@ -369,17 +372,18 @@ export function useAppState() {
         setTimeout(() => { auth.refreshProfile() }, delay)
       }
     }
-    const phone = user.phone || ""
     if (!phone) {
-      toast.error("Numéro requis", { description: "Ajoutez un numéro de téléphone dans votre profil." })
+      toast.error("Numéro requis", { description: "Saisissez un numéro de téléphone pour la recharge." })
       return
     }
     rechargeInFlightRef.current = true
     setShowRechargeSheet(false)
+    setRechargeDraft(null)
     setPendingRecharge({
       transactionId: "",
       amountXaf: amount,
       method,
+      phone,
       startedAt: Date.now(),
       status: "initiating",
     })
@@ -393,7 +397,7 @@ export function useAppState() {
       scheduleRefreshes()
     } catch (e) {
       const err = e instanceof EdgeRequestError ? e : null
-      const rejected = err?.code === "RECHARGE_REJECTED" || err?.code === "RECHARGE_NOT_SUBMITTED" || err?.code === "AUTH_REQUIRED" || err?.status === 400
+      const rejected = err?.code === "RECHARGE_REJECTED" || err?.code === "RECHARGE_NOT_SUBMITTED" || err?.code === "AUTH_REQUIRED" || err?.code === "RECHARGE_PHONE_INVALID" || err?.code === "RECHARGE_OPERATOR_MISMATCH" || err?.status === 400
       setPendingRecharge((prev) => prev ? {
         ...prev, transactionId: err?.transactionId || prev.transactionId,
         status: rejected ? "failed" : "timeout",
@@ -451,10 +455,16 @@ export function useAppState() {
 
   const retryPendingRecharge = useCallback(() => {
     if (pendingRecharge?.status !== "failed") return
-    const { amountXaf, method } = pendingRecharge
+    const { amountXaf, method, phone } = pendingRecharge
+    setRechargeDraft({ amountXaf, method, phone })
     setPendingRecharge(null)
-    rechargeWallet(amountXaf, method)
-  }, [pendingRecharge, rechargeWallet])
+    setShowRechargeSheet(true)
+  }, [pendingRecharge])
+
+  const closeRechargeSheet = useCallback(() => {
+    setRechargeDraft(null)
+    setShowRechargeSheet(false)
+  }, [])
 
   const purchaseInFlightRef = useRef(false)
   const purchaseCommandRef = useRef<StableCommand | null>(null)
@@ -641,6 +651,8 @@ export function useAppState() {
 
     // Recharge progress
     pendingRecharge,
+    rechargeDraft,
+    closeRechargeSheet,
     closePendingRecharge,
     retryPendingRecharge,
 

@@ -1,6 +1,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
 import { authenticatePaymentRequest, authFailureResponse } from '../_shared/payment-auth.mjs';
 import { classifyCollectionResponse } from '../_shared/netwallet-response.mjs';
+import { normalizeCameroonPhone, detectCameroonOperator } from '../_shared/cameroon-mobile-money.mjs';
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version'
@@ -75,13 +76,6 @@ async function computeHash(parts) {
   const hashBuffer = await crypto.subtle.digest('SHA-256', data);
   return Array.from(new Uint8Array(hashBuffer)).map((b)=>b.toString(16).padStart(2, '0')).join('');
 }
-function normalizeCameroonPhone(raw) {
-  const digits = raw.replace(/[^\d]/g, '');
-  if (/^002376\d{8}$/.test(digits)) return digits.slice(2);
-  if (/^2376\d{8}$/.test(digits)) return digits;
-  if (digits.length === 9 && digits.startsWith('6')) return `237${digits}`;
-  return null;
-}
 Deno.serve(async (req)=>{
   if (req.method === 'OPTIONS') {
     return new Response(null, {
@@ -119,28 +113,15 @@ Deno.serve(async (req)=>{
         }
       });
     }
-    if (!phone_number || typeof phone_number !== 'string') {
-      return new Response(JSON.stringify({
-        error: 'phone_number is required'
-      }), {
-        status: 400,
-        headers: {
-          ...corsHeaders,
-          'Content-Type': 'application/json'
-        }
-      });
-    }
     const normalizedPhone = normalizeCameroonPhone(phone_number);
-    if (!normalizedPhone) {
-      return new Response(JSON.stringify({
-        error: 'Invalid Cameroon phone number. Expected format: 237XXXXXXXXX or 6XXXXXXXX.'
-      }), {
-        status: 400,
-        headers: {
-          ...corsHeaders,
-          'Content-Type': 'application/json'
-        }
-      });
+    const operator = detectCameroonOperator(normalizedPhone);
+    if (!normalizedPhone || !operator) {
+      return Response.json({ error: 'Numéro Mobile Money camerounais invalide.', code: 'RECHARGE_PHONE_INVALID' }, { status: 400, headers: corsHeaders });
+    }
+    const expectedOperator = payment_method === 'momo' ? 'mtn' : 'orange';
+    if (operator !== expectedOperator) {
+      console.warn('[initiate-recharge] operator mismatch', { selected: expectedOperator, detected: operator });
+      return Response.json({ error: 'Le numéro ne correspond pas à l’opérateur sélectionné.', code: 'RECHARGE_OPERATOR_MISMATCH' }, { status: 400, headers: corsHeaders });
     }
     if (['NETWALLET_PRIMARY_KEY', 'NETWALLET_EMAIL', 'NETWALLET_SECONDARY_KEY'].some((key) => !Deno.env.get(key)?.trim())) {
       console.error('[initiate-recharge] Netwallet configuration incomplete');
@@ -164,11 +145,10 @@ Deno.serve(async (req)=>{
     const baseUrl = Deno.env.get('NETWALLET_BASE_URL') || 'https://netwalletpay.com';
     const callbackUrl = `${Deno.env.get('SUPABASE_URL')}/functions/v1/recharge-webhook`;
     console.log('[initiate-recharge] start', {
-      userId,
       amount_xaf,
       payment_method,
       orderId,
-      phone: normalizedPhone.slice(0, 6) + '***'
+      operator
     });
     // Persist the command before contacting the provider. A timeout after the
     // provider accepted the request must remain reconcilable, not disappear.
@@ -188,7 +168,7 @@ Deno.serve(async (req)=>{
     const resultResponse = (status, payload) => Response.json({
       transaction_id: tx.id, reference: tx.reference, ...payload
     }, { status, headers: corsHeaders });
-    const unknown = async (reason) => {
+    const unknown = async (reason, providerCode = null) => {
       // Never make an ambiguous provider response terminal: a signed callback
       // may still credit this pending transaction. Do not overwrite confirmation.
       const { error } = await adminClient.from('wallet_transactions').update({
@@ -198,8 +178,9 @@ Deno.serve(async (req)=>{
       }).eq('id', tx.id).eq('status', 'pending');
       if (error) console.error('[initiate-recharge] unknown persistence failed', { orderId, code: error.code });
       return resultResponse(502, {
-        error: 'Statut du paiement indéterminé. Vérifiez votre historique avant de réessayer.',
-        code: 'RECHARGE_OUTCOME_UNKNOWN'
+        error: providerCode === '5000' ? 'Le prestataire de paiement est momentanément indisponible. Vérifiez votre historique avant de réessayer.' : 'Statut du paiement indéterminé. Vérifiez votre historique avant de réessayer.',
+        code: providerCode === '5000' ? 'RECHARGE_PROVIDER_UNAVAILABLE' : 'RECHARGE_OUTCOME_UNKNOWN',
+        ...(providerCode ? { provider_code: providerCode } : {})
       });
     };
     const link = (accepted, aggregatorRef, error) => adminClient.rpc('link_recharge_provider_response', {
@@ -243,12 +224,14 @@ Deno.serve(async (req)=>{
       cachedToken = null;
       tokenExpiresAt = 0;
     }
+    if (provider.outcome === 'unknown' && [provider.status, provider.errorCode].includes('5000')) return await unknown('5000', '5000');
     if (provider.outcome === 'unknown') return await unknown(['provider_response_unknown', nwRes.status, provider.status, provider.errorCode].filter(Boolean).join(':'));
     if (provider.outcome === 'rejected') {
-      const { data: linked, error: linkError } = await link(false, null, provider.errorCode || provider.status);
+      const { data: linked, error: linkError } = await link(false, null, provider.rejectionCode);
       if (linkError || !linked) return await unknown('provider_link_failed');
       if (linked.already_confirmed) return resultResponse(200, { status: 'confirmed', message: 'Recharge confirmed before provider response' });
-      return resultResponse(502, { error: 'Payment provider error', code: 'RECHARGE_REJECTED', provider_code: provider.errorCode || provider.status });
+      if (provider.rejectionCode === '4005') return resultResponse(400, { error: 'Le prestataire a refusé ce numéro Mobile Money. Vérifiez le numéro et l’opérateur.', code: 'RECHARGE_PHONE_INVALID', provider_code: '4005' });
+      return resultResponse(502, { error: 'Le prestataire a refusé la demande de paiement.', code: 'RECHARGE_REJECTED', provider_code: provider.rejectionCode });
     }
     const aggregatorRef = provider.aggregatorRef;
     const { data: linked, error: linkError } = await link(true, aggregatorRef, null);

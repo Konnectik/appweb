@@ -157,9 +157,11 @@ export default function KonnectikApp() {
         )}
         {state.showRechargeSheet && (
           <RechargeSheet
-            onClose={() => state.setShowRechargeSheet(false)}
-            onRecharge={(amount, method) => state.rechargeWallet(amount, method)}
-            userPhone={state.user?.phone || ""}
+            onClose={state.closeRechargeSheet}
+            onRecharge={state.rechargeWallet}
+            userPhone={state.rechargeDraft?.phone ?? state.user?.phone ?? ""}
+            initialAmount={state.rechargeDraft?.amountXaf}
+            initialProvider={state.rechargeDraft?.method}
           />
         )}
         <RechargeProgressModal
@@ -385,9 +387,11 @@ export default function KonnectikApp() {
       {/* Recharge Sheet */}
       {state.showRechargeSheet && (
         <RechargeSheet
-          onClose={() => state.setShowRechargeSheet(false)}
-          onRecharge={(amount, method) => state.rechargeWallet(amount, method)}
-          userPhone={state.user?.phone || ""}
+          onClose={state.closeRechargeSheet}
+          onRecharge={state.rechargeWallet}
+          userPhone={state.rechargeDraft?.phone ?? state.user?.phone ?? ""}
+            initialAmount={state.rechargeDraft?.amountXaf}
+            initialProvider={state.rechargeDraft?.method}
         />
       )}
 

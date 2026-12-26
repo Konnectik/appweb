@@ -1,4 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
+import { authenticatePaymentRequest, authFailureResponse } from '../_shared/payment-auth.mjs';
+import { classifyCollectionResponse } from '../_shared/netwallet-response.mjs';
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version'
@@ -7,14 +9,16 @@ const TOKEN_TIMEOUT_MS = 10_000;
 const PAYMENT_TIMEOUT_MS = 20_000;
 let cachedToken = null;
 let tokenExpiresAt = 0;
-async function fetchWithTimeout(url, init, timeoutMs) {
+async function fetchJsonWithTimeout(url, init, timeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(()=>controller.abort(), timeoutMs);
   try {
-    return await fetch(url, {
-      ...init,
-      signal: controller.signal
-    });
+    const response = await fetch(url, { ...init, signal: controller.signal });
+    let body = null;
+    try { body = await response.json(); } catch (error) {
+      if (controller.signal.aborted) throw error;
+    }
+    return { ok: response.ok, status: response.status, body };
   } finally{
     clearTimeout(timer);
   }
@@ -23,7 +27,7 @@ async function getNetwalletToken() {
   if (cachedToken && Date.now() < tokenExpiresAt) return cachedToken;
   const baseUrl = Deno.env.get('NETWALLET_BASE_URL') || 'https://netwalletpay.com';
   const t0 = Date.now();
-  const res = await fetchWithTimeout(`${baseUrl}/api/v1/token`, {
+  const res = await fetchJsonWithTimeout(`${baseUrl}/api/v1/token`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded'
@@ -36,12 +40,13 @@ async function getNetwalletToken() {
   }, TOKEN_TIMEOUT_MS);
   console.log(`[initiate-recharge] token ${res.status} in ${Date.now() - t0}ms`);
   if (!res.ok) {
-    const txt = await res.text();
-    throw new Error(`Netwallet token error ${res.status}: ${txt}`);
+    throw new Error(`Netwallet token error ${res.status}`);
   }
-  const json = await res.json();
+  const json = res.body;
+  if (typeof json?.access_token !== 'string' || !json.access_token.trim()) throw new Error('Invalid Netwallet token response');
   cachedToken = json.access_token;
-  tokenExpiresAt = Date.now() + (json.expires_in - 60) * 1000;
+  const ttl = Number(json.expires_in);
+  tokenExpiresAt = Date.now() + (Number.isFinite(ttl) ? Math.max(0, ttl - 60) : 0) * 1000;
   return cachedToken;
 }
 function mapProvider(method) {
@@ -72,8 +77,8 @@ async function computeHash(parts) {
 }
 function normalizeCameroonPhone(raw) {
   const digits = raw.replace(/[^\d]/g, '');
-  if (digits.startsWith('00237')) return digits.slice(2);
-  if (digits.startsWith('237') && digits.length === 12) return digits;
+  if (/^002376\d{8}$/.test(digits)) return digits.slice(2);
+  if (/^2376\d{8}$/.test(digits)) return digits;
   if (digits.length === 9 && digits.startsWith('6')) return `237${digits}`;
   return null;
 }
@@ -84,40 +89,12 @@ Deno.serve(async (req)=>{
     });
   }
   try {
-    const authHeader = req.headers.get('Authorization');
-    if (!authHeader) {
-      return new Response(JSON.stringify({
-        error: 'Missing authorization'
-      }), {
-        status: 401,
-        headers: {
-          ...corsHeaders,
-          'Content-Type': 'application/json'
-        }
-      });
-    }
-    const supabase = createClient(Deno.env.get('SUPABASE_URL'), Deno.env.get('SUPABASE_ANON_KEY'), {
-      global: {
-        headers: {
-          Authorization: authHeader
-        }
-      }
-    });
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
-    if (authError || !user) {
-      return new Response(JSON.stringify({
-        error: 'Unauthorized'
-      }), {
-        status: 401,
-        headers: {
-          ...corsHeaders,
-          'Content-Type': 'application/json'
-        }
-      });
-    }
+    const auth = await authenticatePaymentRequest(req, createClient, (key) => Deno.env.get(key));
+    if (!auth.user) return authFailureResponse(auth, corsHeaders, 'initiate-recharge');
+    const user = auth.user;
     const userId = user.id;
     const { amount_xaf, payment_method, phone_number } = await req.json();
-    if (!amount_xaf || typeof amount_xaf !== 'number' || amount_xaf < 100) {
+    if (!Number.isSafeInteger(amount_xaf) || amount_xaf < 100 || !Number.isSafeInteger(amount_xaf + Math.ceil(amount_xaf * 0.05))) {
       return new Response(JSON.stringify({
         error: 'amount_xaf must be at least 100'
       }), {
@@ -165,6 +142,10 @@ Deno.serve(async (req)=>{
         }
       });
     }
+    if (['NETWALLET_PRIMARY_KEY', 'NETWALLET_EMAIL', 'NETWALLET_SECONDARY_KEY'].some((key) => !Deno.env.get(key)?.trim())) {
+      console.error('[initiate-recharge] Netwallet configuration incomplete');
+      return Response.json({ error: 'Service de paiement indisponible', code: 'RECHARGE_NOT_SUBMITTED' }, { status: 503, headers: corsHeaders });
+    }
     const adminClient = createClient(Deno.env.get('SUPABASE_URL'), Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'));
     const commission = Math.ceil(amount_xaf * 0.05);
     const total_to_charge = amount_xaf + commission;
@@ -204,86 +185,74 @@ Deno.serve(async (req)=>{
     }).select('id, reference').single();
     if (txError) throw txError;
 
+    const resultResponse = (status, payload) => Response.json({
+      transaction_id: tx.id, reference: tx.reference, ...payload
+    }, { status, headers: corsHeaders });
+    const unknown = async (reason) => {
+      // Never make an ambiguous provider response terminal: a signed callback
+      // may still credit this pending transaction. Do not overwrite confirmation.
+      const { error } = await adminClient.from('wallet_transactions').update({
+        provider_request_status: 'unknown',
+        provider_error: reason,
+        provider_updated_at: new Date().toISOString()
+      }).eq('id', tx.id).eq('status', 'pending');
+      if (error) console.error('[initiate-recharge] unknown persistence failed', { orderId, code: error.code });
+      return resultResponse(502, {
+        error: 'Statut du paiement indéterminé. Vérifiez votre historique avant de réessayer.',
+        code: 'RECHARGE_OUTCOME_UNKNOWN'
+      });
+    };
+    const link = (accepted, aggregatorRef, error) => adminClient.rpc('link_recharge_provider_response', {
+      p_transaction_id: tx.id, p_aggregator_ref: aggregatorRef,
+      p_accepted: accepted, p_error: error
+    });
     let nwToken;
     try {
       nwToken = await getNetwalletToken();
     } catch (error) {
-      await adminClient.from('wallet_transactions').update({
-        provider_request_status: 'failed',
-        provider_error: 'token_request_failed',
-        provider_updated_at: new Date().toISOString()
-      }).eq('id', tx.id).eq('status', 'pending');
-      throw error;
+      console.warn('[initiate-recharge] token request failed', { orderId, name: error?.name });
+      const { error: linkError } = await link(false, null, 'token_request_failed');
+      if (linkError) return await unknown('token_state_persistence_failed');
+      return resultResponse(503, { error: 'Service de paiement indisponible', code: 'RECHARGE_NOT_SUBMITTED' });
     }
     const t1 = Date.now();
     let nwRes;
     try {
-      nwRes = await fetchWithTimeout(`${baseUrl}/api/v1/global/collection/request-payment`, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${nwToken}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        CurrencyCode: 'XAF',
-        OrderID: orderId,
-        Amount: total_to_charge,
-        Method: 'MOBILE_MONEY',
-        MethodType,
-        CountryCode: 'CM',
-        MethodProvider,
-        PhoneNumber: normalizedPhone,
-        Description: `Konnectik wallet recharge ${orderId}`,
-        CallbackUrl: callbackUrl,
-        Hash: hash
-      })
+      nwRes = await fetchJsonWithTimeout(`${baseUrl}/api/v1/global/collection/request-payment`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${nwToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          CurrencyCode: 'XAF', OrderID: orderId, Amount: total_to_charge,
+          Method: 'MOBILE_MONEY', MethodType, CountryCode: 'CM', MethodProvider,
+          PhoneNumber: normalizedPhone, Description: `Konnectik wallet recharge ${orderId}`,
+          CallbackUrl: callbackUrl, Hash: hash
+        })
       }, PAYMENT_TIMEOUT_MS);
     } catch (error) {
-      // Ambiguous: the provider may have accepted the request before our timeout.
-      await adminClient.from('wallet_transactions').update({
-        provider_request_status: 'unknown',
-        provider_error: 'request_outcome_unknown',
-        provider_updated_at: new Date().toISOString()
-      }).eq('id', tx.id).eq('status', 'pending');
-      throw error;
+      console.warn('[initiate-recharge] request-payment transport error', { orderId, name: error?.name });
+      return await unknown('request_outcome_unknown');
     }
-    const nwBody = await nwRes.json();
+    const provider = classifyCollectionResponse(nwRes.ok, nwRes.status, nwRes.body);
     console.log('[initiate-recharge] request-payment', {
-      httpStatus: nwRes.status,
-      ms: Date.now() - t1,
-      nwStatusCode: nwBody.statusCode,
-      errorCode: nwBody.errorCode,
-      message: nwBody.message
+      orderId, httpStatus: nwRes.status, ms: Date.now() - t1,
+      nwStatusCode: provider.status, errorCode: provider.errorCode, outcome: provider.outcome
     });
-    if (!nwRes.ok || nwBody.statusCode !== 200) {
-      const { data: linked, error: linkError } = await adminClient.rpc('link_recharge_provider_response', {
-        p_transaction_id: tx.id, p_aggregator_ref: null, p_accepted: false,
-        p_error: String(nwBody.errorCode || nwBody.message || 'provider_rejected')
-      });
-      if (linkError) throw linkError;
-      if (linked.already_confirmed) {
-        return new Response(JSON.stringify({ transaction_id: tx.id, reference: tx.reference,
-          status: 'confirmed', message: 'Recharge confirmed before provider response' }), {
-          status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-        });
-      }
-      return new Response(JSON.stringify({
-        error: 'Payment provider error',
-        detail: nwBody.message || nwBody.errorCode || 'Unknown error'
-      }), {
-        status: 502,
-        headers: {
-          ...corsHeaders,
-          'Content-Type': 'application/json'
-        }
-      });
+    if (nwRes.status === 401 || nwRes.status === 403) {
+      // Do not resend a payment with a new token. Invalidate only for future
+      // requests; the current payment must be reconciled.
+      cachedToken = null;
+      tokenExpiresAt = 0;
     }
-    const aggregatorRef = nwBody.data;
-    const { data: linked, error: linkError } = await adminClient.rpc('link_recharge_provider_response', {
-      p_transaction_id: tx.id, p_aggregator_ref: aggregatorRef,
-      p_accepted: true, p_error: null
-    });
-    if (linkError) throw linkError;
+    if (provider.outcome === 'unknown') return await unknown(['provider_response_unknown', nwRes.status, provider.status, provider.errorCode].filter(Boolean).join(':'));
+    if (provider.outcome === 'rejected') {
+      const { data: linked, error: linkError } = await link(false, null, provider.errorCode || provider.status);
+      if (linkError || !linked) return await unknown('provider_link_failed');
+      if (linked.already_confirmed) return resultResponse(200, { status: 'confirmed', message: 'Recharge confirmed before provider response' });
+      return resultResponse(502, { error: 'Payment provider error', code: 'RECHARGE_REJECTED', provider_code: provider.errorCode || provider.status });
+    }
+    const aggregatorRef = provider.aggregatorRef;
+    const { data: linked, error: linkError } = await link(true, aggregatorRef, null);
+    if (linkError || !linked) return await unknown('provider_link_failed');
     return new Response(JSON.stringify({
       transaction_id: tx.id,
       reference: tx.reference,
@@ -302,11 +271,9 @@ Deno.serve(async (req)=>{
       }
     });
   } catch (err) {
-    const e = err;
-    const message = e.name === 'AbortError' ? 'Payment provider timeout — please try again' : e.message || 'Unknown error';
-    console.error('[initiate-recharge] FATAL:', message, e.stack);
+    console.error('[initiate-recharge] FATAL', { code: err?.code, name: err?.name });
     return new Response(JSON.stringify({
-      error: message
+      error: 'Statut du paiement à vérifier', code: 'RECHARGE_OUTCOME_UNKNOWN'
     }), {
       status: 500,
       headers: {

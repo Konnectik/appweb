@@ -20,6 +20,7 @@ import {
   endSegmentFn,
   initiateRechargeFn,
   NetworkUnreachableError,
+  EdgeRequestError,
 } from "@/lib/supabase/edge-functions"
 import type { ActivationLocation } from "@/lib/supabase/edge-functions"
 import type {
@@ -359,8 +360,9 @@ export function useAppState() {
     toast.error(title, { description: msg })
   }, [])
 
+  const rechargeInFlightRef = useRef(false)
   const rechargeWallet = useCallback(async (amount: number, method: "mtn" | "orange") => {
-    if (!user) return
+    if (!user || rechargeInFlightRef.current) return
     setActionError(null)
     const scheduleRefreshes = () => {
       for (const delay of [5000, 15000, 30000, 60000]) {
@@ -372,6 +374,7 @@ export function useAppState() {
       toast.error("Numéro requis", { description: "Ajoutez un numéro de téléphone dans votre profil." })
       return
     }
+    rechargeInFlightRef.current = true
     setShowRechargeSheet(false)
     setPendingRecharge({
       transactionId: "",
@@ -385,12 +388,20 @@ export function useAppState() {
       setPendingRecharge((prev) => prev ? {
         ...prev,
         transactionId: res.transaction_id,
-        status: "awaiting_ussd",
+        status: res.status === "confirmed" ? "confirmed" : res.status === "failed" ? "failed" : "awaiting_ussd",
       } : null)
       scheduleRefreshes()
     } catch (e) {
-      setPendingRecharge((prev) => prev ? { ...prev, status: "failed" } : null)
-      failAction("Échec de la recharge", e)
+      const err = e instanceof EdgeRequestError ? e : null
+      const rejected = err?.code === "RECHARGE_REJECTED" || err?.code === "RECHARGE_NOT_SUBMITTED" || err?.code === "AUTH_REQUIRED" || err?.status === 400
+      setPendingRecharge((prev) => prev ? {
+        ...prev, transactionId: err?.transactionId || prev.transactionId,
+        status: rejected ? "failed" : "timeout",
+      } : null)
+      failAction(rejected ? "Échec de la recharge" : "Statut de la recharge à vérifier", e)
+      if (!rejected) scheduleRefreshes()
+    } finally {
+      rechargeInFlightRef.current = false
     }
   }, [user, auth, failAction])
 
@@ -408,7 +419,7 @@ export function useAppState() {
       })
     } else if (tx.status === "failed") {
       setPendingRecharge((prev) => prev ? { ...prev, status: "failed" } : null)
-      toast.error("Recharge échouée", { description: "Aucun montant n'a été débité." })
+      toast.error("Recharge échouée", { description: "Vérifiez votre historique avant de réessayer." })
     }
   }, [transactions, pendingRecharge, auth])
 
@@ -439,7 +450,7 @@ export function useAppState() {
   }, [])
 
   const retryPendingRecharge = useCallback(() => {
-    if (!pendingRecharge) return
+    if (pendingRecharge?.status !== "failed") return
     const { amountXaf, method } = pendingRecharge
     setPendingRecharge(null)
     rechargeWallet(amountXaf, method)

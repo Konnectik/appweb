@@ -118,7 +118,7 @@ export function RechargeProgressModal({
             <>
               <h3 className="text-lg font-semibold text-foreground">Paiement échoué</h3>
               <p className="text-sm text-muted-foreground mt-1">
-                Le paiement n'a pas pu être validé. Aucun montant n'a été débité.
+                Le paiement n'a pas pu être validé. Vérifiez votre historique avant de réessayer.
               </p>
             </>
           )}
@@ -126,7 +126,7 @@ export function RechargeProgressModal({
             <>
               <h3 className="text-lg font-semibold text-foreground">Délai dépassé</h3>
               <p className="text-sm text-muted-foreground mt-1">
-                Aucune confirmation reçue. Si vous avez validé sur votre téléphone, votre solde sera mis à jour automatiquement dans quelques minutes.
+                Statut non confirmé. Vérifiez votre historique Mobile Money et votre wallet avant toute nouvelle tentative. Contactez le support si nécessaire.
               </p>
             </>
           )}
@@ -166,7 +166,7 @@ export function RechargeProgressModal({
               >
                 Fermer
               </Button>
-              {onRetry && (
+              {status === "failed" && onRetry && (
                 <Button type="button" onClick={onRetry} className="flex-1 h-11">
                   Réessayer
                 </Button>

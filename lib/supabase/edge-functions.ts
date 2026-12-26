@@ -13,21 +13,49 @@ export class NetworkUnreachableError extends Error {
   }
 }
 
+export class EdgeRequestError extends Error {
+  constructor(message: string, public code?: string, public status?: number, public transactionId?: string) {
+    super(message)
+    this.name = "EdgeRequestError"
+  }
+}
+
 async function invoke<T>(name: string, body: Record<string, unknown>): Promise<T> {
-  const { data, error } = await supabase.functions.invoke<T>(name, { body })
+  const financial = name === "purchase-bundle" || name === "initiate-recharge"
+  const sessionError = () => new EdgeRequestError("Session invalide ou expirée. Reconnectez-vous.", "AUTH_REQUIRED", 401)
+  const call = (token?: string) => supabase.functions.invoke<T>(name, {
+    body,
+    ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
+  })
+  let result
+  if (financial) {
+    const { data, error } = await supabase.auth.getSession()
+    const session = data.session
+    if (error || !session?.access_token) throw sessionError()
+    result = await call(session.access_token)
+    // These two handlers only return 401 before creating any financial record.
+    // Keep the original body (including the purchase idempotency key).
+    if (result.error instanceof FunctionsHttpError && result.error.context?.status === 401) {
+      const refreshed = await supabase.auth.refreshSession()
+      if (refreshed.error || !refreshed.data.session?.access_token ||
+          refreshed.data.session.user.id !== session.user.id) throw sessionError()
+      result = await call(refreshed.data.session.access_token)
+    }
+  } else {
+    result = await call()
+  }
+  const { data, error } = result
   if (error) {
     if (error instanceof FunctionsFetchError) throw new NetworkUnreachableError(name)
-    // Only an HTTP error carries a Response; other errors carry e.g. a TypeError.
     const response = error instanceof FunctionsHttpError ? (error.context as Response | undefined) : undefined
-    if (response && typeof response.clone === "function") {
-      try {
-        const payload = await response.clone().json() as { error?: string; code?: string }
-        const detailed = new Error(payload.error || `Edge function ${name} failed`) as Error & { code?: string }
-        detailed.code = payload.code
-        throw detailed
-      } catch (detailed) {
-        if (detailed instanceof Error && detailed.message !== "Unexpected end of JSON input") throw detailed
-      }
+    if (response) {
+      let payload: { error?: string; code?: string; message?: string; transaction_id?: string } = {}
+      try { payload = await response.clone().json() ?? {} } catch { /* non-JSON response */ }
+      if (financial && response.status === 401) throw sessionError()
+      throw new EdgeRequestError(
+        payload.error || payload.message || `Edge function ${name} failed (${response.status})`,
+        payload.code, response.status, payload.transaction_id
+      )
     }
     throw new Error((error as { message?: string }).message || `Edge function ${name} failed`)
   }
@@ -102,7 +130,8 @@ export function endSegmentFn(segment_id: string) {
 export interface InitiateRechargeResponse {
   transaction_id: string
   reference: string
-  aggregator_ref: string
+  aggregator_ref?: string
+  status?: 'pending' | 'confirmed' | 'failed'
   amount_xaf: number
   total_charged_xaf: number
   fee_xaf: number

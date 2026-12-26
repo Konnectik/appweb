@@ -1,7 +1,8 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
+import { authenticatePaymentRequest, authFailureResponse } from '../_shared/payment-auth.mjs';
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type'
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version'
 };
 function haversineMeters(lat1, lng1, lat2, lng2) {
   const R = 6371000;
@@ -45,37 +46,9 @@ Deno.serve(async (req)=>{
     });
   }
   try {
-    const authHeader = req.headers.get('Authorization');
-    if (!authHeader) {
-      return new Response(JSON.stringify({
-        error: 'Missing authorization'
-      }), {
-        status: 401,
-        headers: {
-          ...corsHeaders,
-          'Content-Type': 'application/json'
-        }
-      });
-    }
-    const supabase = createClient(Deno.env.get('SUPABASE_URL'), Deno.env.get('SUPABASE_ANON_KEY'), {
-      global: {
-        headers: {
-          Authorization: authHeader
-        }
-      }
-    });
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
-    if (authError || !user) {
-      return new Response(JSON.stringify({
-        error: 'Unauthorized'
-      }), {
-        status: 401,
-        headers: {
-          ...corsHeaders,
-          'Content-Type': 'application/json'
-        }
-      });
-    }
+    const auth = await authenticatePaymentRequest(req, createClient, (key) => Deno.env.get(key));
+    if (!auth.user) return authFailureResponse(auth, corsHeaders, 'purchase-bundle');
+    const user = auth.user;
     const { plan_id, idempotency_key, ap_id, user_lat, user_lng, gps_accuracy_m } = await req.json();
     if (!plan_id || typeof plan_id !== 'string') {
       return new Response(JSON.stringify({
@@ -151,6 +124,7 @@ Deno.serve(async (req)=>{
       }
     });
   } catch (err) {
+    console.error('[purchase-bundle] failed', { code: err?.code, name: err?.name });
     return new Response(JSON.stringify({
       error: err.message
     }), {

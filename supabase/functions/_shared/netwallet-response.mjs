@@ -7,15 +7,18 @@ export function safeProviderCode(value) {
 export function classifyCollectionResponse(ok, httpStatus, body) {
   const status = safeProviderCode(body?.statusCode);
   const errorCode = safeProviderCode(body?.errorCode);
-  if (ok && status === '200' && typeof body?.data === 'string' && body.data.trim()) {
+  if (ok && (!errorCode || errorCode === "200") && status === '200' && typeof body?.data === 'string' && body.data.trim()) {
     return { outcome: 'accepted', aggregatorRef: body.data.trim(), status, errorCode };
   }
-  // The repository documents 4007 as "order info invalid". Only this verified
-  // rejection is considered terminal here, never a transport failure or 5xx.
+  // 4005: invalid phone; 4007: invalid order. Conflicting codes or
+  // any possible acceptance evidence must remain reconcilable.
+  const codes = [status, errorCode].filter(Boolean);
+  const rejectionCode = codes[0];
   if (httpStatus >= 200 && httpStatus < 500 &&
       ![408, 409, 425, 429].includes(httpStatus) &&
-      (status === '4007' || errorCode === '4007') && status !== '200' && !body?.data) {
-    return { outcome: 'rejected', status, errorCode };
+      ['4005', '4007'].includes(rejectionCode) &&
+      codes.every(code => code === rejectionCode) && !body?.data) {
+    return { outcome: 'rejected', status, errorCode, rejectionCode };
   }
   return { outcome: 'unknown', status, errorCode };
 }

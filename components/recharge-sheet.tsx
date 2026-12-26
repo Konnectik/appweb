@@ -6,26 +6,36 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { cn } from "@/lib/utils"
+import { normalizeCameroonPhone, detectCameroonOperator } from "@/supabase/functions/_shared/cameroon-mobile-money.mjs"
 
 interface RechargeSheetProps {
   onClose: () => void
-  onRecharge: (amount: number, provider: "mtn" | "orange") => void
+  onRecharge: (amount: number, provider: "mtn" | "orange", phone: string) => void
   userPhone?: string
+  initialAmount?: number
+  initialProvider?: "mtn" | "orange"
 }
 
 const quickAmounts = [500, 1000, 2000, 5000]
 
-export function RechargeSheet({ onClose, onRecharge, userPhone }: RechargeSheetProps) {
-  const [amount, setAmount] = useState<number>(1000)
-  const [provider, setProvider] = useState<"mtn" | "orange">("mtn")
+export function RechargeSheet({ onClose, onRecharge, userPhone, initialAmount, initialProvider }: RechargeSheetProps) {
+  const [amount, setAmount] = useState<number>(initialAmount ?? 1000)
+  const [provider, setProvider] = useState<"mtn" | "orange">(initialProvider ?? detectCameroonOperator(userPhone) ?? "mtn")
   const [phone, setPhone] = useState(userPhone || "")
+
+  const normalizedPhone = normalizeCameroonPhone(phone)
+  const detectedOperator = detectCameroonOperator(phone)
+  const phoneError = !normalizedPhone || !detectedOperator
+    ? "Saisissez un numéro Mobile Money camerounais valide."
+    : detectedOperator !== provider ? "Le numéro ne correspond pas à l’opérateur sélectionné." : null
 
   const fee = Math.ceil(amount * 0.05)
   const totalToCharge = amount + fee
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
-    onRecharge(amount, provider)
+    if (phoneError || !normalizedPhone || !Number.isSafeInteger(amount) || amount < 200 || amount > 50000) return
+    onRecharge(amount, provider, normalizedPhone)
   }
 
   return (
@@ -127,10 +137,17 @@ export function RechargeSheet({ onClose, onRecharge, userPhone }: RechargeSheetP
               <Input
                 type="tel"
                 value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder={provider === "mtn" ? "6XX XXX XXX" : "6XX XXX XXX"}
+                onChange={(e) => {
+                  const next = e.target.value
+                  setPhone(next)
+                  const detected = detectCameroonOperator(next)
+                  if (detected) setProvider(detected)
+                }}
+                placeholder="6XX XXX XXX"
+                aria-invalid={!!phoneError}
                 className="h-12"
               />
+              {phone && phoneError && <p role="alert" className="text-xs text-destructive">{phoneError}</p>}
             </Field>
           </FieldGroup>
 
@@ -154,7 +171,7 @@ export function RechargeSheet({ onClose, onRecharge, userPhone }: RechargeSheetP
           </div>
 
           <div className="px-5 pt-3 pb-4 border-t border-border bg-card">
-            <Button type="submit" className="w-full h-12" disabled={!phone || amount < 200}>
+            <Button type="submit" className="w-full h-12" disabled={!!phoneError || !Number.isSafeInteger(amount) || amount < 200 || amount > 50000}>
               Payer {totalToCharge.toLocaleString()} XAF
             </Button>
           </div>
